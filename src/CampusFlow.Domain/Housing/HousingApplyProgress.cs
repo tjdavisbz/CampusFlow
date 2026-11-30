@@ -6,6 +6,7 @@ namespace CampusFlow.Housing;
 
 public class HousingApplyProgress
 {
+    public bool AuthoritativeAssignments { get; set; }
     public Guid RunId { get; set; }
     public string Status { get; set; } = "Running";
     public DateTime StartedAt { get; set; }

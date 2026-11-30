@@ -111,13 +111,25 @@ public class HousingBatchReplacementTests
         Assert.True(ElementsHousingBillingWriter.MatchesDesired(fixture.Handler.Rows, Desired, 269, 10));
     }
 
+    [Fact]
+    public async Task Vendor_conversion_rent_without_a_term_is_removed_while_other_students_and_terms_remain()
+    {
+        var vendor = Row(2) with { BatchMasterId=201, TermCalendarId=0, AccountsReceivableTypeId=0, Description="Rent Per Person", Amount=100 };
+        var otherTerm = vendor with { Id=3, TermCalendarId=268 };
+        var otherStudent = vendor with { Id=4, StudentUid=11 };
+        using var fixture = new Fixture([Row(1),vendor,otherTerm,otherStudent], generatedRent:true);
+        await fixture.Writer.ReconcileAsync(10,269,[],[137,243]);
+        Assert.Equal(new[]{otherTerm,otherStudent},fixture.Handler.Rows);
+        Assert.Equal(new[]{"DELETE:1","DELETE:2"},fixture.Handler.Writes);
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly MemoryCache _cache = new(new MemoryCacheOptions());
         private readonly HttpClient _client;
         internal readonly Handler Handler;
         internal readonly ElementsHousingBillingWriter Writer;
-        internal Fixture(IEnumerable<Entry> rows)
+        internal Fixture(IEnumerable<Entry> rows, bool generatedRent = false)
         {
             var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
@@ -125,9 +137,9 @@ public class HousingBatchReplacementTests
                 ["StudentInformationSystems:Providers:ThesisElements:Api:TenantHost"] = "elements.example.test"
             }).Build();
             _cache.Set(ElementsHousingAuthentication.Key(config), "test-token");
-            Handler = new(rows); _client = new(Handler);
+            Handler = new(rows) { FilterBatches = generatedRent }; _client = new(Handler);
             Writer = new(config, _cache, Substitute.For<IElementsHousingAssignmentWriter>(), _client,
-                _ => Task.FromResult(200), (_, _, _) => Task.FromResult<IReadOnlyList<int>>([]));
+                _ => Task.FromResult(200), (_, _, _) => Task.FromResult<IReadOnlyList<int>>(generatedRent ? [201] : []));
         }
         public void Dispose() { _client.Dispose(); _cache.Dispose(); }
     }
@@ -136,13 +148,14 @@ public class HousingBatchReplacementTests
     {
         internal readonly List<Entry> Rows = entries.ToList();
         internal readonly List<string> Writes = [];
-        internal bool FailDelete, CorruptPost;
+        internal bool FailDelete, CorruptPost, FilterBatches;
         internal int FailPostNumber;
         private int _postCount, _nextId = 100;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             if (request.Method == HttpMethod.Get)
-                return Response(new { batchEntriesList = Rows.Select(x => new { billingBatchID = x.Id, batchMasterID = x.BatchMasterId, refNo = x.Reference, transDOCID = x.TransactionDocumentId, amount = x.Amount, studentUID = x.StudentUid, termCalendarID = x.TermCalendarId, arTypeID = x.AccountsReceivableTypeId, description = x.Description }) });
+                return Response(new { batchEntriesList = Rows.Where(x => !FilterBatches ||
+                    x.BatchMasterId == int.Parse(request.RequestUri!.Segments[^1]) && x.StudentUid == int.Parse(request.RequestUri.Segments[^2].Trim('/'))).Select(x => new { billingBatchID = x.Id, batchMasterID = x.BatchMasterId, refNo = x.Reference, transDOCID = x.TransactionDocumentId, amount = x.Amount, studentUID = x.StudentUid, termCalendarID = x.TermCalendarId, arTypeID = x.AccountsReceivableTypeId, description = x.Description }) });
             if (request.Method == HttpMethod.Delete)
             {
                 var id = int.Parse(request.RequestUri!.Segments[^1]); Writes.Add("DELETE:" + id);

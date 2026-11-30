@@ -175,7 +175,7 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
         foreach (var (studentId, old) in oldAssignments)
             if (!newAssignments.ContainsKey(studentId))
                 changes.Add(new HousingWorkspaceChange { Action = "Proposed charge removal",
-                    Detail = $"{old.o.Name}: CampusFlow-managed housing batch charges would be removed; existing manual or posted charges will not be changed." });
+                    Detail = $"{old.o.Name}: All housing batch entries for this student and term will be removed; posted transactions will remain unchanged." });
         return changes;
     }
     [UnitOfWork(IsDisabled = true)]
@@ -194,6 +194,7 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
         List<HousingHistoricalAssignment> recoveryHistorical = [];
         Dictionary<int,string> recoveryBilling = [];
         var billingRecovery = false;
+        var authoritative = recovery is null || HousingApplyProgress.Read(draft)?.AuthoritativeAssignments == true;
         if (recovery is null) EnsureEditable(draft);
         else
         {
@@ -228,8 +229,8 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
                          oldAssignments[id].o.Rate != newAssignments[id].o.Rate ||
                          oldAssignments[id].o.IntentionalSingle != newAssignments[id].o.IntentionalSingle)
             .Order().ToList();
-        var roomWriteIds = recoveryRemaining ?? roomChangedIds;
-        var roomRemovalIds = recoveryRemovals ?? roomChangedIds;
+        var roomWriteIds = recoveryRemaining ?? changedIds.Where(newAssignments.ContainsKey).ToList();
+        var roomRemovalIds = recoveryRemovals ?? changedIds;
         if (changedIds.Count == 0 && capacityChanges.Count == 0) return Map(draft);
 
         var pricing = changedIds.Count>0 ? await _elements.GetPricingAsync(input.PeriodId) : new HousingPricingContext(0,Array.Empty<HousingTermFee>(),0);
@@ -269,35 +270,42 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
             }
         }
 
-        var current = await _elements.GetRoomsAsync(input.PeriodId);
-        if (!SameAssignments(recoveryCurrent ?? before, current))
-            throw new UserFriendlyException("Elements assignments or room capacities changed since this draft was refreshed. Review and refresh before applying changes.");
-
-        // The replica is only a first check. Confirm every affected student through the live API.
-        var expectedAssignments = (recoveryCurrent ?? before).SelectMany(room => room.Occupants.Select(o => (room, o)))
-            .ToDictionary(x => x.o.StudentUid);
-        foreach (var id in changedIds)
+        if (authoritative)
         {
-            var actual = await _writer.GetEffectiveAssignedRoomAsync(id, input.PeriodId);
-            if (!expectedAssignments.TryGetValue(id, out var old))
+            await ValidateTargetRoomLimitsAsync(input.PeriodId, after, changedIds, capacityChanges);
+        }
+        else
+        {
+            var current = await _elements.GetRoomsAsync(input.PeriodId);
+            if (!SameAssignments(recoveryCurrent ?? before, current))
+                throw new UserFriendlyException("Elements assignments or room capacities changed since this draft was refreshed. Review and refresh before applying changes.");
+
+            // The replica is only a first check. Confirm every affected student through the live API.
+            var expectedAssignments = (recoveryCurrent ?? before).SelectMany(room => room.Occupants.Select(o => (room, o)))
+                .ToDictionary(x => x.o.StudentUid);
+            foreach (var id in changedIds)
             {
-                if (actual is not null)
-                    throw new UserFriendlyException("A student has a new Elements assignment. Refresh the draft before applying changes.");
+                var actual = await _writer.GetEffectiveAssignedRoomAsync(id, input.PeriodId);
+                if (!expectedAssignments.TryGetValue(id, out var old))
+                {
+                    if (actual is not null)
+                        throw new UserFriendlyException("A student has a new Elements assignment. Refresh the draft before applying changes.");
+                }
+                else if (actual is null || !SameRoom(actual.Value, old.room))
+                    throw new UserFriendlyException("A student's Elements room differs from the saved baseline. Refresh the draft before applying changes.");
             }
-            else if (actual is null || !SameRoom(actual.Value, old.room))
-                throw new UserFriendlyException("A student's Elements room differs from the saved baseline. Refresh the draft before applying changes.");
-        }
 
-        var touchedRoomIds=roomChangedIds.SelectMany(id=>new[]{oldAssignments.TryGetValue(id,out var old)?old.room.Id:0,newAssignments.TryGetValue(id,out var desired)?desired.room.Id:0})
-            .Concat(capacityChanges.Select(x=>x.RoomId)).Where(x=>x>0).ToHashSet();
-        try
-        {
-            await _writer.VerifyRoomsAsync(input.PeriodId,(recoveryCurrent ?? before).Where(x=>touchedRoomIds.Contains(x.Id)).ToList());
-        }
-        catch (InvalidOperationException error)
-        {
-            Logger.LogWarning(error,"Housing room verification stopped before the apply was claimed for period {PeriodId}.",input.PeriodId);
-            throw new UserFriendlyException("The Elements room or its occupants could not be verified. No assignments or charges were changed. Your saved plan is retained; review the current Elements assignments before trying again.");
+            var touchedRoomIds=roomChangedIds.SelectMany(id=>new[]{oldAssignments.TryGetValue(id,out var old)?old.room.Id:0,newAssignments.TryGetValue(id,out var desired)?desired.room.Id:0})
+                .Concat(capacityChanges.Select(x=>x.RoomId)).Where(x=>x>0).ToHashSet();
+            try
+            {
+                await _writer.VerifyRoomsAsync(input.PeriodId,(recoveryCurrent ?? before).Where(x=>touchedRoomIds.Contains(x.Id)).ToList());
+            }
+            catch (InvalidOperationException error)
+            {
+                Logger.LogWarning(error,"Housing room verification stopped before the apply was claimed for period {PeriodId}.",input.PeriodId);
+                throw new UserFriendlyException("The Elements room or its occupants could not be verified. No assignments or charges were changed. Your saved plan is retained; review the current Elements assignments before trying again.");
+            }
         }
         await preparation.CompleteAsync();
         var run=Guid.NewGuid();
@@ -319,7 +327,7 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
             if(latest.RoomsJson!=draft.RoomsJson||latest.BaselineJson!=draft.BaselineJson ||
                 (needsRates && (await SavedRatesAsync(input.PeriodId,pricing.TermCalendarId)).Revision!=input.RateRevision))
                 throw new UserFriendlyException("The housing draft or fees changed. Review again.");
-            new HousingApplyProgress{RunId=run,StartedAt=Clock.Now,UserId=CurrentUser.Id,BeforeJson=latest.BaselineJson,DesiredJson=latest.RoomsJson,
+            new HousingApplyProgress{AuthoritativeAssignments=authoritative,RunId=run,StartedAt=Clock.Now,UserId=CurrentUser.Id,BeforeJson=latest.BaselineJson,DesiredJson=latest.RoomsJson,
                 RecoveryOfRunId=recovery?.RunId,RecoveryMode=recovery?.Mode,ReviewReason=recovery?.Reason.Trim()}.Save(latest);
             await _drafts.UpdateAsync(latest,autoSave:true);await claim.CompleteAsync();
         }
@@ -336,9 +344,11 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
             // Expand capacities before assignment; shrink only after students have been removed.
             var increases=capacityChanges.Where(x=>x.Capacity>x.PreviousCapacity).ToList();
             if(increases.Count>0){await Record("Starting capacity increases");await _writer.UpdateCapacitiesAsync(input.PeriodId,increases);await Record("Capacity increases verified");}
-            foreach(var id in roomRemovalIds.Where(oldAssignments.ContainsKey))
+            foreach(var id in roomRemovalIds.Where(id => authoritative || oldAssignments.ContainsKey(id)))
             {
-                await Record($"Starting room removal for {id}");await _writer.DeallocateAsync(id,input.PeriodId,oldAssignments[id].room.Id);
+                await Record($"Starting room removal for {id}");
+                if (authoritative) await _writer.ClearAssignmentsAsync(id,input.PeriodId);
+                else await _writer.DeallocateAsync(id,input.PeriodId,oldAssignments[id].room.Id);
                 if(await _writer.GetEffectiveAssignedRoomAsync(id,input.PeriodId) is not null)throw new InvalidOperationException("Room removal was not confirmed.");
                 await Record($"Room removal verified for {id}");
             }
@@ -370,7 +380,7 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
                 await Record($"Starting charge reconciliation for {id}");
                 try
                 {
-                    if (billingRecovery)
+                    if (billingRecovery && !authoritative)
                     {
                         var live=await _writer.GetEffectiveAssignedRoomAsync(id,input.PeriodId);
                         if(newAssignments.TryGetValue(id,out var target) ? live is null||!SameRoom(live.Value,target.room) : live is not null)

@@ -82,6 +82,8 @@ public partial class HousingWorkspaceAppService
         var before = Read(draft.BaselineJson);
         var desired = Read(draft.RoomsJson);
         var current = await _elements.GetRoomsAsync(draft.PeriodId);
+        if (progress.AuthoritativeAssignments)
+            return await PrepareBillingRecoveryAsync(draft, progress, before, desired, current);
         (List<int> Added, List<int> Remaining) plan;
         try { plan = HousingCommuterRecovery.Review(before, desired, current); }
         catch (ArgumentException) { return await PrepareBillingRecoveryAsync(draft, progress, before, desired, current); }

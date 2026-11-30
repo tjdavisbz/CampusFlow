@@ -30,6 +30,7 @@ public sealed partial class ElementsHousingAssignmentWriter : IElementsHousingAs
     private readonly IElementsMigratedHousingReader _migratedHousing;
     private readonly Func<int,CancellationToken,Task<string>> _migrationBillingSnapshot;
     private readonly Func<int,int,CancellationToken,Task<bool>> _currentAssignmentExists;
+    private readonly Func<int,int,CancellationToken,Task<List<ExistingAllocation>>> _allocations;
 
     public ElementsHousingAssignmentWriter(IConfiguration configuration, IMemoryCache cache)
         : this(configuration, cache, SharedHttpClient) { }
@@ -39,7 +40,8 @@ public sealed partial class ElementsHousingAssignmentWriter : IElementsHousingAs
         Func<int,IReadOnlyCollection<int>,CancellationToken,Task<List<HousingHistoricalAssignment>>>? historicalAssignments = null,
         IElementsMigratedHousingReader? migratedHousing = null,
         Func<int,int,CancellationToken,Task<bool>>? currentAssignmentExists = null,
-        Func<int,CancellationToken,Task<string>>? migrationBillingSnapshot = null)
+        Func<int,CancellationToken,Task<string>>? migrationBillingSnapshot = null,
+        Func<int,int,CancellationToken,Task<List<ExistingAllocation>>>? allocations = null)
     {
         _configuration = configuration;
         _cache = cache;
@@ -49,6 +51,7 @@ public sealed partial class ElementsHousingAssignmentWriter : IElementsHousingAs
         _migratedHousing = migratedHousing ?? new ElementsMigratedHousingReader(configuration);
         _currentAssignmentExists = currentAssignmentExists ?? HasCurrentAssignmentAsync;
         _migrationBillingSnapshot = migrationBillingSnapshot ?? ReadMigrationBillingSnapshotAsync;
+        _allocations = allocations ?? ReadAllocationsAsync;
     }
 
     public void EnsureWriteEnabled()
