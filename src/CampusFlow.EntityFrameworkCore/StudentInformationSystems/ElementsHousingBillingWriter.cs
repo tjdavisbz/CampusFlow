@@ -31,7 +31,8 @@ public sealed partial class ElementsHousingBillingWriter : IElementsHousingBilli
     private readonly IMemoryCache _cache;
     private readonly IElementsHousingAssignmentWriter _assignmentWriter;
     private readonly HttpClient _client;
-    private readonly Func<int,int,int,CancellationToken,Task<List<BatchEntry>>> _legacyEntries;
+    private readonly Func<CancellationToken, Task<int>>? _resolveBatch;
+    private readonly Func<string, string, CancellationToken, Task<IReadOnlyList<int>>>? _findBatches;
 
     public ElementsHousingBillingWriter(IConfiguration configuration, IMemoryCache cache,
         IElementsHousingAssignmentWriter assignmentWriter)
@@ -39,57 +40,24 @@ public sealed partial class ElementsHousingBillingWriter : IElementsHousingBilli
 
     internal ElementsHousingBillingWriter(IConfiguration configuration, IMemoryCache cache,
         IElementsHousingAssignmentWriter assignmentWriter, HttpClient client,
-        Func<int,int,int,CancellationToken,Task<List<BatchEntry>>>? legacyEntries = null)
+        Func<CancellationToken, Task<int>>? resolveBatch = null,
+        Func<string, string, CancellationToken, Task<IReadOnlyList<int>>>? findBatches = null)
     {
         _configuration = configuration;
         _cache = cache;
         _assignmentWriter = assignmentWriter;
         _client = client;
-        _legacyEntries = legacyEntries ?? ReadLegacyEntriesAsync;
+        _resolveBatch = resolveBatch;
+        _findBatches = findBatches;
     }
 
     public async Task VerifyCanReconcileAsync(int studentUid, int termCalendarId,
         IReadOnlyCollection<int> housingDocumentIds, CancellationToken cancellationToken = default)
     {
-        _assignmentWriter.EnsureWriteEnabled();
-        if (studentUid <= 0 || termCalendarId is not (268 or 269) || housingDocumentIds.Count == 0 ||
-            housingDocumentIds.Any(x => x <= 0))
-            throw new InvalidOperationException("The housing billing scope is invalid.");
+        ValidateScope(studentUid, termCalendarId, housingDocumentIds);
         var batchId = await ResolveBatchAsync(cancellationToken);
-        var documents = housingDocumentIds.Distinct().Order().ToArray();
-        await using var connection = new SqlConnection(_configuration.GetConnectionString("ThesisElementsReadOnly"));
-        await connection.OpenAsync(cancellationToken);
-        var parameterNames = documents.Select((_, index) => "@Doc" + index).ToArray();
-        await using var command = new SqlCommand($"""
-            SELECT (SELECT COUNT(*) FROM dbo.Billing b
-                    WHERE b.OwnerUID = @StudentUid AND b.TermCalendarID = @TermId
-                      AND b.TransDOCID IN ({string.Join(",", parameterNames)})
-                      AND (b.Debits <> 0 OR b.Credits <> 0))
-                 + (SELECT COUNT(*) FROM dbo.BillingBatch b
-                    LEFT JOIN dbo.BatchMaster m ON m.BatchMasterID = b.BatchMasterID
-                    WHERE b.OwnerUID = @StudentUid AND b.TermCalendarID = @TermId
-                      AND b.TransDOCID IN ({string.Join(",", parameterNames)})
-                      AND (b.Debits <> 0 OR b.Credits <> 0)
-                      AND b.BatchMasterID <> @BatchMasterId
-                      AND NOT (m.Comment = @ElementsRentBatchComment
-                               AND COALESCE(b.Credits, 0) = 0
-                               AND NULLIF(LTRIM(RTRIM(b.RefNo)), '') IS NULL
-                               AND b.Description = 'Rent Per Person' AND b.ARTypeID = 0))
-                 + (SELECT COUNT(*) FROM dbo.BillingBatch b
-                    WHERE b.OwnerUID = @StudentUid AND b.TermCalendarID = @TermId
-                      AND b.TransDOCID IN ({string.Join(",", parameterNames)})
-                      AND b.BatchMasterID = @BatchMasterId AND COALESCE(b.Credits, 0) <> 0);
-            """, connection) { CommandTimeout = 60 };
-        command.Parameters.Add("@StudentUid", SqlDbType.Int).Value = studentUid;
-        command.Parameters.Add("@TermId", SqlDbType.Int).Value = termCalendarId;
-        command.Parameters.Add("@BatchMasterId", SqlDbType.Int).Value = batchId;
-        command.Parameters.Add("@ElementsRentBatchComment", SqlDbType.VarChar, 100).Value = ElementsRentBatchComment;
-        for (var i = 0; i < documents.Length; i++)
-            command.Parameters.Add(parameterNames[i], SqlDbType.Int).Value = documents[i];
-        if ((int)(await command.ExecuteScalarAsync(cancellationToken) ?? -1) != 0)
-            throw new InvalidOperationException("This student already has a non-CampusFlow housing charge for the term. Review billing before changing it; CampusFlow will not duplicate or delete that charge.");
         var token = await GetTokenAsync(cancellationToken);
-        await ReadOwnedEntriesAsync(token, studentUid, termCalendarId, batchId, housingDocumentIds, cancellationToken);
+        await ReadReplacementEntriesAsync(token, studentUid, termCalendarId, batchId, cancellationToken);
     }
 
     public Task ReconcileAsync(int studentUid, int termCalendarId,
@@ -109,13 +77,21 @@ public sealed partial class ElementsHousingBillingWriter : IElementsHousingBilli
         IReadOnlyList<HousingChargeLine> desired, IReadOnlyCollection<int> housingDocumentIds,
         CancellationToken cancellationToken = default)
     {
-        await VerifyCanReconcileAsync(studentUid, termCalendarId, housingDocumentIds, cancellationToken);
+        ValidateScope(studentUid, termCalendarId, housingDocumentIds);
         ValidateDesired(desired);
         var token = await GetTokenAsync(cancellationToken);
         var batchId = await ResolveBatchAsync(cancellationToken);
-        var owned = await ReadOwnedEntriesAsync(token, studentUid, termCalendarId, batchId, housingDocumentIds, cancellationToken);
-        return BuildReview(studentUid, termCalendarId, desired, owned.Entries, owned.Legacy,
+        var entries = await ReadReplacementEntriesAsync(token, studentUid, termCalendarId, batchId, cancellationToken);
+        return BuildReview(studentUid, termCalendarId, desired, entries,
             await ReadGeneratedRentAsync(token, studentUid, termCalendarId, housingDocumentIds, cancellationToken));
+    }
+
+    private void ValidateScope(int studentUid, int termCalendarId, IReadOnlyCollection<int> housingDocumentIds)
+    {
+        _assignmentWriter.EnsureWriteEnabled();
+        if (studentUid <= 0 || termCalendarId is not (268 or 269) || housingDocumentIds.Count == 0 ||
+            housingDocumentIds.Any(x => x <= 0))
+            throw new InvalidOperationException("The housing billing scope is invalid.");
     }
 
     private static void ValidateDesired(IReadOnlyList<HousingChargeLine> desired)
@@ -128,65 +104,34 @@ public sealed partial class ElementsHousingBillingWriter : IElementsHousingBilli
         IReadOnlyList<HousingChargeLine> desired, IReadOnlyCollection<int> housingDocumentIds,
         string? reviewRevision, CancellationToken cancellationToken)
     {
-        await VerifyCanReconcileAsync(studentUid, termCalendarId, housingDocumentIds, cancellationToken);
+        ValidateScope(studentUid, termCalendarId, housingDocumentIds);
         ValidateDesired(desired);
         var token = await GetTokenAsync(cancellationToken);
         var batchId = await ResolveBatchAsync(cancellationToken);
-        var owned = await ReadOwnedEntriesAsync(token, studentUid, termCalendarId, batchId, housingDocumentIds, cancellationToken);
-        if (reviewRevision is not null && BuildReview(studentUid, termCalendarId, desired, owned.Entries, owned.Legacy,
+        var entries = await ReadReplacementEntriesAsync(token, studentUid, termCalendarId, batchId, cancellationToken);
+        if (reviewRevision is not null && BuildReview(studentUid, termCalendarId, desired, entries,
                 await ReadGeneratedRentAsync(token, studentUid, termCalendarId, housingDocumentIds, cancellationToken)).Revision != reviewRevision)
             throw new InvalidOperationException("The reviewed housing charges changed. Review billing again before resuming.");
         var references = new[] { Reference(termCalendarId, studentUid, "BASE"), Reference(termCalendarId, studentUid, "SINGLE") };
-        var replaceable = owned.Entries;
-        for (var i = 0; i < references.Length; i++)
-        {
-            var matches = replaceable.Where(x => string.Equals(x.Reference, references[i], StringComparison.OrdinalIgnoreCase) ||
-                owned.Legacy.Contains(x) && x.TransactionDocumentId == (i == 0 ? 137 : 243)).ToList();
-            var prior = matches.SingleOrDefault();
-            var wanted = i < desired.Count ? desired[i] : null;
-            if (prior is null && wanted is null) continue;
-            if (wanted is null)
-            {
-                await DeleteEntryAsync(token, prior!.Id, cancellationToken);
-            }
-            else if (prior is null)
-            {
-                await SaveEntryAsync(token, HttpMethod.Post, batchId, 0, studentUid,
-                    termCalendarId, references[i], wanted, cancellationToken);
-            }
-            else if (owned.Legacy.Contains(prior) || prior.TransactionDocumentId != wanted.TransactionDocumentId || prior.Amount != wanted.Amount || prior.AccountsReceivableTypeId != wanted.AccountsReceivableTypeId)
-            {
-                await SaveEntryAsync(token, HttpMethod.Put, batchId, prior.Id, studentUid,
-                    termCalendarId, references[i], wanted, cancellationToken);
-            }
-        }
-        var confirmed = await GetEntriesAsync(token, studentUid, batchId, cancellationToken);
-        if (confirmed.Any(x => x.TermCalendarId == termCalendarId &&
-                               housingDocumentIds.Contains(x.TransactionDocumentId) &&
-                               !references.Contains(x.Reference, StringComparer.OrdinalIgnoreCase)))
-            throw new InvalidOperationException("Elements still has an unexpected housing charge for this student and term.");
-        for (var i = 0; i < references.Length; i++)
-        {
-            var matches = confirmed.Where(x => string.Equals(x.Reference, references[i], StringComparison.OrdinalIgnoreCase)).ToList();
-            if (i >= desired.Count && matches.Count == 0) continue;
-            if (i < desired.Count && matches.Count == 1 &&
-                matches[0].Amount == desired[i].Amount &&
-                matches[0].TransactionDocumentId == desired[i].TransactionDocumentId &&
-                matches[0].AccountsReceivableTypeId == desired[i].AccountsReceivableTypeId) continue;
+        // The dedicated CampusFlow batch is authoritative for this student and term.
+        // Clear every existing line, regardless of its document, reference, amount or
+        // import history, then recreate exactly the charges calculated by CampusFlow.
+        foreach (var entry in entries)
+            await DeleteEntryAsync(token, entry.Id, cancellationToken);
+        for (var i = 0; i < desired.Count; i++)
+            await SaveEntryAsync(token, HttpMethod.Post, batchId, 0, studentUid,
+                termCalendarId, references[i], desired[i], cancellationToken);
+
+        var confirmed = await ReadReplacementEntriesAsync(token, studentUid, termCalendarId, batchId, cancellationToken);
+        if (!MatchesDesired(confirmed, desired, termCalendarId, studentUid))
             throw new InvalidOperationException("Elements did not confirm the expected CampusFlow housing charges.");
-        }
         await RemoveElementsGeneratedRentAsync(token, studentUid, termCalendarId,
             housingDocumentIds, cancellationToken);
     }
 
-    internal static void RequireOwnedReferences(IEnumerable<string> references,IReadOnlyCollection<string> expected)
-    {
-        if(references.Any(x=>!expected.Contains(x,StringComparer.OrdinalIgnoreCase)))
-            throw new InvalidOperationException("An unrecognized housing charge is in the CampusFlow batch. Review it manually; it will not be replaced or deleted.");
-    }
-
     private async Task<int> ResolveBatchAsync(CancellationToken ct)
     {
+        if (_resolveBatch is not null) return await _resolveBatch(ct);
         var configured=ConfiguredBatchId();
         await using var connection=new SqlConnection(_configuration.GetConnectionString("ThesisElementsReadOnly"));
         await connection.OpenAsync(ct);
@@ -203,6 +148,7 @@ public sealed partial class ElementsHousingBillingWriter : IElementsHousingBilli
     private async Task<IReadOnlyList<int>> FindBatchesByCommentAsync(string token, string comment,
         CancellationToken cancellationToken)
     {
+        if (_findBatches is not null) return await _findBatches(token, comment, cancellationToken);
         using var request = Request(HttpMethod.Get, "/api/billing/cashier-entry/select-items", token);
         using var response = await ElementsHousingAuthentication.SendAsync(_configuration,_cache,_client,request,cancellationToken);
         var root = await ReadAsync(response, cancellationToken);
