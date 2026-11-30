@@ -111,10 +111,10 @@ public class HousingBatchReplacementTests
         Assert.True(ElementsHousingBillingWriter.MatchesDesired(fixture.Handler.Rows, Desired, 269, 10));
     }
 
-    [Fact]
-    public async Task Vendor_conversion_rent_without_a_term_is_removed_while_other_students_and_terms_remain()
+    [Theory][InlineData(137)][InlineData(0)]
+    public async Task Vendor_conversion_rent_without_a_term_is_removed_while_other_students_and_terms_remain(int document)
     {
-        var vendor = Row(2) with { BatchMasterId=201, TermCalendarId=0, AccountsReceivableTypeId=0, Description="Rent Per Person", Amount=100 };
+        var vendor = Row(2) with { BatchMasterId=201, TermCalendarId=0, TransactionDocumentId=document, AccountsReceivableTypeId=0, Description="Rent Per Person", Amount=100 };
         var otherTerm = vendor with { Id=3, TermCalendarId=268 };
         var otherStudent = vendor with { Id=4, StudentUid=11 };
         using var fixture = new Fixture([Row(1),vendor,otherTerm,otherStudent], generatedRent:true);
