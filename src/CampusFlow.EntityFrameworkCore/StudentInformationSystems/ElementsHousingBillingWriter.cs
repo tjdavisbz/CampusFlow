@@ -184,7 +184,7 @@ public sealed partial class ElementsHousingBillingWriter : IElementsHousingBilli
             // Elements can generate temporary conversion rent without a term (0).
             // It is replaced with CampusFlow's calculated, term-specific housing bill.
             result.AddRange(entries.Where(x => x.StudentUid == studentUid && (x.TermCalendarId == termCalendarId || x.TermCalendarId == 0) &&
-                housingDocumentIds.Contains(x.TransactionDocumentId) && x.Amount >= 0 &&
+                (housingDocumentIds.Contains(x.TransactionDocumentId) || x.TermCalendarId == 0) && x.Amount >= 0 &&
                 x.AccountsReceivableTypeId == 0 && string.IsNullOrEmpty(x.Reference) &&
                 string.Equals(x.Description, "Rent Per Person", StringComparison.OrdinalIgnoreCase)));
         }
