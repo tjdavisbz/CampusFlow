@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using CampusFlow.Housing;
 using System.Data;
 using System.Threading;
@@ -45,12 +46,21 @@ public sealed class ElementsMealPlanTaxReadModel(IConfiguration config, IElement
         // Validate accounting before automatically preparing an empty destination.
         await rows.NextResultAsync(ct);if(!await rows.ReadAsync(ct))throw new MealPlanBillingSetupException("The approved sales-tax transaction document is unavailable.");var ar=Convert.ToInt32(rows.GetValue(0));if(await rows.ReadAsync(ct))throw new MealPlanBillingSetupException("The tax document is ambiguous.");
         await rows.DisposeAsync();
-        try { batch=shared>0 && requireOpenBatch
-            ? await sharedBatches.EnsureAsync(ct)
-            : SharedBillingBatchRules.Resolve(batch,shared>0?"Meal Plan Charges":MealPlanTaxEnvironment.BatchComment,batches,requireOpenBatch); }
+        try { batch=await ResolveBatchAsync(batch,shared>0,batches,requireOpenBatch,sharedBatches,ct); }
         catch(InvalidOperationException error){throw new MealPlanBillingSetupException(error.Message);}
         if(shared>0)shared=batch;
         return new(batch,document,ar,shared,legacy!=batch?legacy:0);
+    }
+    internal static async Task<int> ResolveBatchAsync(int configured,bool shared,IReadOnlyCollection<SharedBillingBatchIdentity> rows,
+        bool requireOpen,IElementsSharedMealPlanBatchProvider provider,CancellationToken ct=default)
+    {
+        if(!shared)return SharedBillingBatchRules.Resolve(configured,MealPlanTaxEnvironment.BatchComment,rows,requireOpen);
+        if(requireOpen)return await provider.EnsureAsync(ct);
+        // The live cashier list is scoped to the integration account. A separate
+        // staff-owned batch with the same comment is not this app's destination.
+        var existing=await provider.FindExistingAsync(ct);
+        return existing ?? SharedBillingBatchRules.Resolve(configured,"Meal Plan Charges",
+            rows.Where(x=>x.Id==configured).ToArray(),requireOpen:false);
     }
     public async Task<MealPlanTaxReportedCharge> ReadAsync(MealPlanTaxTarget target,MealPlanTaxDestination destination,CancellationToken ct=default)
     {
