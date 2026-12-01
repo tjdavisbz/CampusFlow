@@ -87,6 +87,15 @@ public class SharedMealPlanBatchCreationTests
         var ids = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(() => f.Service().EnsureAsync())));
         Assert.All(ids, id => Assert.Equal(301, id)); Assert.Single(f.Posts);
     }
+    [Fact] public async Task Read_only_lookup_does_not_create_a_missing_destination()
+    {
+        var f = new Fixture(); Assert.Null(await f.Service().FindExistingAsync()); Assert.Empty(f.Posts);
+    }
+    [Fact] public async Task Read_only_lookup_uses_the_integration_accounts_visible_batch_without_touching_a_staff_batch()
+    {
+        var f = new Fixture(); f.Rows[301] = Batch(301); f.Rows[302] = Batch(302); f.NotListed.Add(302);
+        Assert.Equal(301, await f.Service().FindExistingAsync()); Assert.Empty(f.Posts); Assert.Equal(2, f.Rows.Count);
+    }
     [Theory] [InlineData(300)] [InlineData(302)]
     public async Task An_existing_open_preferred_or_replacement_batch_is_reused(int id)
     {

@@ -19,6 +19,7 @@ namespace CampusFlow.MealPlanTaxes;
 public interface IElementsSharedMealPlanBatchProvider
 {
     Task<int> EnsureAsync(CancellationToken ct = default);
+    Task<int?> FindExistingAsync(CancellationToken ct = default);
 }
 
 // Batch headers are shared across students and terms. Only the supported Elements
@@ -72,6 +73,14 @@ public sealed class ElementsSharedMealPlanBatchProvider : IElementsSharedMealPla
         }
         throw new MealPlanBillingSetupException("The shared meal-plan batch creation could not be confirmed. Try again shortly or contact Student Billing." +
             (sendError is null ? "" : " Elements did not confirm its response."));
+    }
+
+    public async Task<int?> FindExistingAsync(CancellationToken ct = default)
+    {
+        MealPlanTaxEnvironment.Validate(_config);
+        var configured = _config.GetValue<int>("MealPlans:SharedBatchMasterId");
+        if (configured <= 0) throw new MealPlanBillingSetupException("A shared meal-plan batch must be configured.");
+        return await Find(configured, await Token(ct), ct);
     }
 
     private async Task<int?> Find(int configured, string token, CancellationToken ct)
