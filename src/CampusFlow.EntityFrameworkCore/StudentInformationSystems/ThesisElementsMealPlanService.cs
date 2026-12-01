@@ -107,6 +107,7 @@ public sealed class ThesisElementsMealPlanService : IStudentInformationSystemMea
         var status = context.RegisterStatus ?? throw new InvalidOperationException("Elements returned no student-status record.");
         if(status["termCalendarID"]?.GetValue<int>()!=termCalendarId||status["studentStatusID"]?.GetValue<int>() is not >0)
             throw new InvalidOperationException("Elements returned a different student term status.");
+        if (context.CurrentId == housingStatusId) return;
         status["residentCommuterID"] = housingStatusId;
         var token = await GetTokenAsync(cancellationToken);
         using var request = CreateRequest(HttpMethod.Put, "/api/academic/register/student-status", token, "Registration");
@@ -179,18 +180,7 @@ public sealed class ThesisElementsMealPlanService : IStudentInformationSystemMea
     }
 
     private static JsonObject BuildUpdateStudentStatus(JsonObject source)
-    {
-        string[] names = ["studentStatusID", "termCalendarID", "statEffectiveDate", "enrollmentStatusID",
-            "academicStatusID", "registrationStatusID", "campusID", "alert", "collegeLevelID", "studentLevel",
-            "costTypeID", "refundTypeID", "ftptStatusID", "maxAllowedHours", "financialAid", "residentCommuterID",
-            "gpaGroupingID", "cohortGroupID", "classificationID", "vocationID", "chargeInsurance", "gradecatalogID",
-            "nonStateReporting", "degreeSeeking", "lastDateOfAttendance", "institutionalSAPID", "studentWorker",
-            "governmentalSAPID", "commentPosition", "transcriptComment", "leaveOfAbsence", "leaveOfAbsenceDue"];
-        var result = new JsonObject();
-        foreach (var name in names)
-        {if(!source.ContainsKey(name))throw new InvalidOperationException("Elements omitted a student status field; no housing-status change was sent.");result[name]=source[name]?.DeepClone();}
-        return result;
-    }
+        => ElementsStudentStatusPayload.Build(source);
 
     private HttpRequestMessage CreateRequest(HttpMethod method, string route, string token, string module = "StudentLife")
     {

@@ -12,6 +12,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Volo.Abp.DependencyInjection;
+using CampusFlow.StudentInformationSystems;
 
 namespace CampusFlow.CostTypes;
 
@@ -156,21 +157,7 @@ public sealed class ElementsCostTypeService : ICostTypeElements, ITransientDepen
     public static string Fingerprint(JsonObject value) => Convert.ToHexString(
         System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(value.ToJsonString())));
     public static JsonObject BuildPayload(JsonObject source)
-    {
-        string[] names=["studentStatusID","termCalendarID","statEffectiveDate","enrollmentStatusID",
-            "academicStatusID","registrationStatusID","campusID","alert","collegeLevelID","studentLevel",
-            "costTypeID","refundTypeID","ftptStatusID","maxAllowedHours","financialAid","residentCommuterID",
-            "gpaGroupingID","cohortGroupID","classificationID","vocationID","chargeInsurance","gradecatalogID",
-            "nonStateReporting","degreeSeeking","lastDateOfAttendance","institutionalSAPID","studentWorker",
-            "governmentalSAPID","commentPosition","transcriptComment","leaveOfAbsence","leaveOfAbsenceDue"];
-        var result=new JsonObject();
-        foreach(var name in names)
-        {
-            if(!source.ContainsKey(name)) throw new InvalidOperationException("Elements status response is missing an expected field.");
-            result[name]=source[name]?.DeepClone();
-        }
-        return result;
-    }
+        => ElementsStudentStatusPayload.Build(source);
     private async Task<string> GetTokenAsync(CancellationToken cancellationToken)
     {
         EnsureRunEnabled();
@@ -211,7 +198,7 @@ public sealed class ElementsCostTypeService : ICostTypeElements, ITransientDepen
         try { root = JsonNode.Parse(body) as JsonObject; }
         catch (JsonException) { root = null; }
         if (!response.IsSuccessStatusCode || root?["isSuccess"]?.GetValue<bool>() != true)
-            throw new InvalidOperationException($"Non-production Elements rejected the cost-type request (HTTP {(int)response.StatusCode}).");
+            throw new CostTypeRequestException((int)response.StatusCode);
         return root;
     }
 

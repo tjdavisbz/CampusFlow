@@ -63,6 +63,8 @@
         if(automatic.runningRunId)el('auto-status').textContent+=' A run is in progress or awaiting review; another run cannot overlap it.';
         el('auto-last').textContent=`${automatic.lastOutcome||'Automatic updates have not run.'}${automatic.lastStartedAtUtc?' Last started: '+date(automatic.lastStartedAtUtc)+'.':''}${automatic.lastFinishedAtUtc?' Last finished: '+date(automatic.lastFinishedAtUtc)+'.':''}`;
         el('auto-toggle').textContent=automatic.enabled?'Turn off automatic updates':'Turn on automatic updates';
+        el('auto-notification').textContent=automatic.pauseNotificationStatus==='Accepted'?'The pause alert was accepted by the email service.':
+            automatic.pauseNotificationStatus==='Unconfirmed'||automatic.pauseNotificationStatus==='Sending'?'The pause alert could not yet be confirmed. Check email delivery before sending another alert.':'';
         const reviews=automatic.reviewRuns??[],key=reviews.map(x=>`${x.id}:${x.state}`).join(',');
         if(key!==reviewKey){el('auto-reviewed').checked=false;reviewKey=key;}
         el('auto-review-section').hidden=automatic.enabled||reviews.length===0;

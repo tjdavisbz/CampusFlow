@@ -124,7 +124,8 @@ public class CostTypeAppService(IRepository<CostTypeConfiguration,Guid> configur
         var blockers=await CostTypeRunExecutor.BlockingRunsAsync(runs,Tenant());
         return new() {Enabled=state.Enabled,NextRunAtUtc=state.NextRunAtUtc,LastStartedAtUtc=state.LastStartedAtUtc,
             LastFinishedAtUtc=state.LastFinishedAtUtc,LastRunId=state.LastRunId,RunningRunId=c.RunningRunId,
-            LastOutcome=state.LastOutcome,ReviewRuns=blockers.Select(x=>new CostTypeReviewRunDto(x.Id,x.CreationTime,x.State)).ToList()};
+            LastOutcome=state.LastOutcome,PauseNotificationStatus=CostTypePauseNotice.Read(c)?.Status,
+            ReviewRuns=blockers.Select(x=>new CostTypeReviewRunDto(x.Id,x.CreationTime,x.State)).ToList()};
     }
     [DisableAuditing]
     public async Task<CostTypeAutomaticSettingsDto> GetAutomaticRunsAsync() => await AutomaticAsync(await ConfigurationAsync());

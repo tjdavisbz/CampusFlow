@@ -63,11 +63,6 @@
         </div>
     </section>
 
-    @if (Model.HasStudentAccess && (Model.VisibleAnnouncements.Count > 0 || Model.AnnouncementTerms.Count > 0) && !Model.PrioritizeRegistration)
-    {
-        <partial name="_DashboardAnnouncements" model="Model" />
-    }
-
     @if (Model.HasAdvisorAccess)
     {
         <section class="advisor-dashboard-summary" aria-labelledby="advisor-work-heading">
@@ -177,7 +172,7 @@
             </section>
         }
 
-        @if (Model.HasStudentAccess && (Model.VisibleAnnouncements.Count > 0 || Model.AnnouncementTerms.Count > 0) && Model.PrioritizeRegistration)
+        @if (Model.HasStudentAccess && (Model.VisibleAnnouncements.Count > 0 || Model.AnnouncementTerms.Count > 0))
         {
             <partial name="_DashboardAnnouncements" model="Model" />
         }

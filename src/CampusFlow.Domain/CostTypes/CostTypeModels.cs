@@ -7,6 +7,10 @@ using System.Threading.Tasks;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 namespace CampusFlow.CostTypes;
+public sealed class CostTypeRequestException(int status) : InvalidOperationException($"Elements rejected the cost-type request (HTTP {status}).")
+{
+    public int HttpStatus { get; } = status;
+}
 public sealed record CostTypeRule(int Priority, string? Campus, string Attendance, string DegreeMatch,
     string? Degree, string CostType, int? CostTypeId, bool Enabled = true);
 public sealed record CostTypeChoice(int Id, string Label, string Description);

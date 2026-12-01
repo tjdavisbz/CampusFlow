@@ -8,6 +8,7 @@ public class MealPlanTaxDependencyTests:CampusFlowWebTestBase
         Assert.NotNull(GetRequiredService<IMealPlanTaxCoordinator>());
         Assert.NotNull(GetRequiredService<IElementsMealPlanTaxGateway>());
         Assert.NotNull(GetRequiredService<IElementsMealPlanTaxReadModel>());
+        Assert.NotNull(GetRequiredService<IElementsSharedMealPlanBatchProvider>());
         Assert.NotNull(GetRequiredService<IMealPlanTaxChargeStore>());
     }
 }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Timing;
@@ -13,7 +14,8 @@ namespace CampusFlow.CostTypes;
 
 // Internal execution path shared by manual and scheduled runs; not an application-service endpoint.
 public class CostTypeRunExecutor(IRepository<CostTypeConfiguration,Guid> configurations,
-    IRepository<CostTypeRun,Guid> runs,ICostTypeElements elements,IUnitOfWorkManager uow,IClock? clock=null) : ITransientDependency
+    IRepository<CostTypeRun,Guid> runs,ICostTypeElements elements,IUnitOfWorkManager uow,IClock? clock=null,
+    ILogger<CostTypeRunExecutor>? logger=null) : ITransientDependency
 {
     private DateTime UtcNow => clock?.Now.ToUniversalTime() ?? DateTime.UtcNow;
     public static async Task<List<CostTypeRun>> BlockingRunsAsync(IRepository<CostTypeRun,Guid> runs,Guid tenant)
@@ -51,7 +53,13 @@ public class CostTypeRunExecutor(IRepository<CostTypeConfiguration,Guid> configu
                         // Persisted run ownership is already held. An exception from Apply can mean a partial write.
                         writeAttempted=true;await elements.ApplyAsync(candidate,cancellationToken);outcome="Verified updated";
                     }
-                    catch(Exception) {outcome="Unconfirmed: verify in Elements before retrying.";state="Needs review";}
+                    catch(Exception exception)
+                    {
+                        logger?.LogWarning(exception,"Cost-type update could not be confirmed for run {RunId}, student UID {StudentUid}, term {TermId}.",runId,row.StudentUid,row.TermId);
+                        outcome="Unconfirmed: verify in Elements before retrying.";
+                        if(exception is CostTypeRequestException requestError)outcome+=$" Elements returned HTTP {requestError.HttpStatus}.";
+                        state="Needs review";
+                    }
                 }
                 results.Add(new(row.StudentUid,row.TermId,outcome));
                 using var progress=uow.Begin(requiresNew:true,isTransactional:true);
