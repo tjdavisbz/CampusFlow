@@ -8,7 +8,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Volo.Abp.DependencyInjection;
 namespace CampusFlow.MealPlanTaxes;
-public sealed class ElementsMealPlanTaxReadModel(IConfiguration config):IElementsMealPlanTaxReadModel,ITransientDependency
+public sealed class ElementsMealPlanTaxReadModel(IConfiguration config, IElementsSharedMealPlanBatchProvider sharedBatches):IElementsMealPlanTaxReadModel,ITransientDependency
 {
     private async Task<SqlConnection> Open(CancellationToken ct)
     {
@@ -42,10 +42,15 @@ public sealed class ElementsMealPlanTaxReadModel(IConfiguration config):IElement
         await using var rows=await q.ExecuteReaderAsync(ct);
         var batches=new List<SharedBillingBatchIdentity>();
         while(await rows.ReadAsync(ct))batches.Add(new(rows.GetInt32(0),rows.IsDBNull(1)?"":rows.GetString(1),rows.IsDBNull(2)?"":rows.GetString(2),rows.IsDBNull(3)?0:rows.GetInt32(3),!rows.IsDBNull(4)&&Convert.ToBoolean(rows.GetValue(4))));
-        try { batch=SharedBillingBatchRules.Resolve(batch,shared>0?"Meal Plan Charges":MealPlanTaxEnvironment.BatchComment,batches,requireOpenBatch); }
+        // Validate accounting before automatically preparing an empty destination.
+        await rows.NextResultAsync(ct);if(!await rows.ReadAsync(ct))throw new MealPlanBillingSetupException("The approved sales-tax transaction document is unavailable.");var ar=Convert.ToInt32(rows.GetValue(0));if(await rows.ReadAsync(ct))throw new MealPlanBillingSetupException("The tax document is ambiguous.");
+        await rows.DisposeAsync();
+        try { batch=shared>0 && requireOpenBatch
+            ? await sharedBatches.EnsureAsync(ct)
+            : SharedBillingBatchRules.Resolve(batch,shared>0?"Meal Plan Charges":MealPlanTaxEnvironment.BatchComment,batches,requireOpenBatch); }
         catch(InvalidOperationException error){throw new MealPlanBillingSetupException(error.Message);}
         if(shared>0)shared=batch;
-        await rows.NextResultAsync(ct);if(!await rows.ReadAsync(ct))throw new MealPlanBillingSetupException("The approved sales-tax transaction document is unavailable.");var ar=Convert.ToInt32(rows.GetValue(0));if(await rows.ReadAsync(ct))throw new MealPlanBillingSetupException("The tax document is ambiguous.");return new(batch,document,ar,shared,legacy!=batch?legacy:0);
+        return new(batch,document,ar,shared,legacy!=batch?legacy:0);
     }
     public async Task<MealPlanTaxReportedCharge> ReadAsync(MealPlanTaxTarget target,MealPlanTaxDestination destination,CancellationToken ct=default)
     {

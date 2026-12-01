@@ -120,7 +120,6 @@ public class IndexModel : CampusFlowPageModel
     public StudentInformationSystemTerm? CurrentTerm { get; private set; }
     public IReadOnlyList<DashboardTermOption> DashboardTerms { get; private set; } = [];
     public IReadOnlyList<BillApprovalTermOption> OpenBillApprovalTerms { get; private set; } = [];
-    public bool PrioritizeRegistration => OpenBillApprovalTerms.Count > 0;
     public IEnumerable<BillApprovalTermOption> OtherBillApprovalTerms =>
         OpenBillApprovalTerms.Where(x => x.ExternalTermId != CurrentTerm?.ExternalTermId);
 

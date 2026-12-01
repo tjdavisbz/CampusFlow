@@ -1,5 +1,27 @@
 # Shared housing and meal-plan batches (CF-043)
 
+## CF-066 automatic meal-plan batch preparation
+
+When a writable meal-plan destination is needed, CampusFlow now uses the live
+cashier batch list and validates its accounting identity against reporting. If
+the shared `Meal Plan Charges` header is absent or closed, it creates one open,
+term-based cashier-module-2 header through the supported Elements API. A
+database-wide advisory lock serializes first-use creation across all students,
+terms and web instances. Subsequent requests reuse the same header. A lost
+creation reply is reconciled by reading the batch list instead of repeating the
+POST. A live header awaiting replication is not mistaken for a missing header.
+
+The approved tax document is validated before header creation. Existing charges,
+assignments, posted ledger entries and unrelated batches are not changed by this
+preparation. Removal-only review does not create an empty destination. Legacy
+tax-only configurations retain their earlier behavior. Existing environment
+write gates remain required; no new settings or schema migration are needed.
+
+The sections below describe the historical CF-043/046/047 behavior; their
+staff-created meal destination requirement is superseded by CF-066.
+
+## Original CF-043 behavior
+
 Housing already writes to the exact `Housing:ElementsBatchMasterId`, validated as
 `HousingCharges` / `Housing Charges`, cashier module 2, open and term-based.
 That ID is shared across students and terms. No new housing batch is created.

@@ -43,6 +43,7 @@ public class CostTypeAutomaticSettingsDto
     public Guid? LastRunId { get; set; }
     public Guid? RunningRunId { get; set; }
     public string LastOutcome { get; set; } = "Automatic updates have not run.";
+    public string? PauseNotificationStatus { get; set; }
     public List<CostTypeReviewRunDto> ReviewRuns { get; set; } = [];
 }
 public class CostTypeAutomaticUpdateDto

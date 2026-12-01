@@ -32,6 +32,16 @@ public sealed class CostTypeAutomationWorker(IServiceScopeFactory scopes,ILogger
         if(nelson is null)return;
         // The Elements integration is Nelson-only. Never apply another tenant's rules to its students.
         using(current.Change(nelson.Id))
-            await scope.ServiceProvider.GetRequiredService<CostTypeAutomationRunner>().RunIfDueAsync(cancellationToken);
+        {
+            try { await scope.ServiceProvider.GetRequiredService<CostTypeAutomationRunner>().RunIfDueAsync(cancellationToken); }
+            finally
+            {
+                if(!cancellationToken.IsCancellationRequested)
+                {
+                    try { await scope.ServiceProvider.GetRequiredService<CostTypePauseNotifier>().CheckAsync(cancellationToken); }
+                    catch(Exception exception) { logger.LogWarning(exception,"The cost-type pause alert check did not complete."); }
+                }
+            }
+        }
     }
 }

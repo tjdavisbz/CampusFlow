@@ -15,6 +15,7 @@ public sealed class CostTypeAutomationState
     public Guid? LastRunId { get; set; }
     public string LastOutcome { get; set; } = "Automatic updates have not run.";
     public Guid? ChangedBy { get; set; }
+    public Guid? NotificationUserId { get; set; }
     public DateTime? ChangedAtUtc { get; set; }
     public static CostTypeAutomationState Read(CostTypeConfiguration configuration) =>
         JsonSerializer.Deserialize<CostTypeAutomationState>(configuration.GetProperty<string>("CostTypeAutomationV1") ?? "{}")
@@ -26,6 +27,7 @@ public sealed class CostTypeAutomationState
     {
         if(actor==Guid.Empty) throw new InvalidOperationException("A signed-in administrator is required.");
         if(enabled && !Enabled) NextRunAtUtc=now.AddMinutes(IntervalMinutes);
+        if(enabled) NotificationUserId=actor;
         if(!enabled) NextRunAtUtc=null;
         Enabled=enabled;ChangedBy=actor;ChangedAtUtc=now;
     }
