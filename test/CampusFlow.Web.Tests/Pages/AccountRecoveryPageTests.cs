@@ -254,7 +254,7 @@ public sealed class AccountRecoveryRenderedPageTests : CampusFlowWebTestBase
             Assert.Equal("password", doc.DocumentNode.SelectSingleNode("//input[@name='Input.Ssn']")!.GetAttributeValue("type", ""));
             Assert.Single(doc.DocumentNode.SelectNodes("//input[@type='password']")!);
             var script = Assert.Single(doc.DocumentNode.SelectNodes("//script")!);
-            var nonce = script.GetAttributeValue("nonce", "");
+            var nonce = HtmlEntity.DeEntitize(script.GetAttributeValue("nonce", ""));
             Assert.NotEmpty(nonce);
             Assert.Contains("script-src 'nonce-" + nonce + "'", response.Headers.GetValues("Content-Security-Policy").Single());
             Assert.DoesNotContain("unsafe-inline", response.Headers.GetValues("Content-Security-Policy").Single());

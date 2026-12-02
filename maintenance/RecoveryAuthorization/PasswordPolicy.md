@@ -35,3 +35,7 @@ References:
 - [Microsoft writeback policy enforcement](https://learn.microsoft.com/en-us/entra/identity/authentication/passwords-faq)
 - [Effective user password policy](https://learn.microsoft.com/en-us/powershell/module/activedirectory/get-aduserresultantpasswordpolicy?view=windowsserver2025-ps)
 - [Domain default password policy](https://learn.microsoft.com/en-us/powershell/module/activedirectory/get-addefaultdomainpasswordpolicy?view=windowsserver2025-ps)
+
+## Approved student rollout
+
+`PasswordRecovery:AllowAllEligibleStudents=true` permits eligible `@my.nelson.edu` accounts in the configured environment. When absent/false, the personal allowlist remains required. This setting does not bypass unique current Elements identity matching, imported unblocked legacy proof, saved security questions, account-enabled/member checks, or the directory-role check. The production and nonprod write flags remain mutually exclusive. The owner explicitly authorized all eligible students in both environments after the successful personal activation test.

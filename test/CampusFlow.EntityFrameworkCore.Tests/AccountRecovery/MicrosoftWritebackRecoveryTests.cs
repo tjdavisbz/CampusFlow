@@ -45,6 +45,45 @@ public sealed class MicrosoftWritebackRecoveryTests
         if(config is null && profile){var values=Settings();values["PasswordRecovery:Backend"]="MicrosoftPasswordProfile";config=Configuration(values);}
         var http=new Handler();return(new(config??Configuration(),new HttpClient(http){Timeout=Timeout.InfiniteTimeSpan},_=>Task.FromResult(Token(changedToken,profile)),()=>authorized,(_,_)=>Task.CompletedTask,diagnostic,lookupTimeout,operationTimeout),http);
     }
+    [Theory]
+    [InlineData("nonprod")]
+    [InlineData("production")]
+    public async Task Explicit_all_student_mode_accepts_an_eligible_student_without_a_personal_allowlist(string environment)
+    {
+        var values=Settings();values.Remove("PasswordRecovery:AllowedStudentUpns:0");
+        values["PasswordRecovery:AllowAllEligibleStudents"]="true";
+        values["PasswordRecovery:Backend"]="MicrosoftPasswordProfile";
+        if(environment=="production")
+        {
+            values["App:EnvironmentLabel"]="PRODUCTION";values["ASPNETCORE_ENVIRONMENT"]="Production";
+            values["App:SelfUrl"]="https://my.nelson.edu";
+            values["PasswordRecovery:EnableNonProductionWrites"]="false";values["PasswordRecovery:EnableProductionWrites"]="true";
+        }
+        var(a,h)=Setup(Configuration(values),profile:true);h.WriteStatus=HttpStatusCode.NoContent;
+        Assert.True(a.IsConfigured);Assert.Equal(Account(),await a.FindAsync(Upn));
+        Assert.Equal(RecoveryPasswordWriteResult.Accepted,await a.ResetAsync(Account(),"Synthetic-Password-947!"));
+        Assert.Equal(1,h.Writes);
+    }
+    [Fact] public async Task No_personal_allowlist_does_not_silently_enable_all_students()
+    {
+        var values=Settings();values.Remove("PasswordRecovery:AllowedStudentUpns:0");var(a,h)=Setup(Configuration(values));
+        Assert.False(a.IsConfigured);Assert.Null(await a.FindAsync(Upn));Assert.Equal(0,h.Calls);
+    }
+    [Theory]
+    [InlineData("staff@nelson.edu")]
+    [InlineData("student@outside.invalid")]
+    [InlineData("passwordreset@nelson.edu")]
+    public async Task All_student_mode_still_rejects_staff_service_and_external_addresses(string upn)
+    {
+        var values=Settings();values["PasswordRecovery:AllowAllEligibleStudents"]="true";
+        var(a,h)=Setup(Configuration(values));Assert.Null(await a.FindAsync(upn));Assert.Equal(0,h.Calls);
+    }
+    [Fact] public async Task All_student_mode_does_not_remove_the_privileged_target_check()
+    {
+        var values=Settings();values["PasswordRecovery:AllowAllEligibleStudents"]="true";
+        var(a,h)=Setup(Configuration(values));h.Roles["value"]=new JsonArray(new JsonObject{["@odata.type"]="#microsoft.graph.directoryRole",["id"]=Guid.NewGuid().ToString()});
+        Assert.Equal(RecoveryPasswordWriteResult.Unavailable,await a.ResetAsync(Account(),"Synthetic-Password-947!"));Assert.Equal(0,h.Writes);
+    }
     [Fact] public async Task Password_profile_completion_sets_the_final_password_once_without_a_poll_or_second_change()
     {
         var(a,h)=Setup(profile:true);h.WriteStatus=HttpStatusCode.NoContent;h.PollStatus=HttpStatusCode.Forbidden;

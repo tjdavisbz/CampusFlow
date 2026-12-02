@@ -49,7 +49,8 @@ internal sealed class WritebackRecoverySettings(IConfiguration config)
         {
             try { return AuthorizationConfigured && config.GetValue<bool>(Prefix + "Enabled") &&
                 config.GetValue<bool>(Prefix + (Environment == "nonprod" ? "EnableNonProductionWrites" : "EnableProductionWrites")) &&
-                !config.GetValue<bool>(Prefix + (Environment == "nonprod" ? "EnableProductionWrites" : "EnableNonProductionWrites")) && AllowedUpns.Length > 0; }
+                !config.GetValue<bool>(Prefix + (Environment == "nonprod" ? "EnableProductionWrites" : "EnableNonProductionWrites")) &&
+                (AllowAllEligibleStudents || AllowedUpns.Length > 0); }
             catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException) { return false; }
         }
     }
@@ -61,7 +62,11 @@ internal sealed class WritebackRecoverySettings(IConfiguration config)
             return values.Length == 0 || values.Any(x => !StudentUpn(x)) ? [] : values.Select(x => x!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
     }
-    internal bool Allowed(string? upn) => StudentUpn(upn) && AllowedUpns.Contains(upn!, StringComparer.OrdinalIgnoreCase);
+    internal bool AllowAllEligibleStudents => config.GetValue<bool>(Prefix + "AllowAllEligibleStudents");
+    // Directory eligibility is only one gate: the workflow also requires a unique
+    // Elements identity and an imported, unblocked legacy verification proof.
+    internal bool Allowed(string? upn) => StudentUpn(upn) &&
+        (AllowAllEligibleStudents || AllowedUpns.Contains(upn!, StringComparer.OrdinalIgnoreCase));
     private static bool StudentUpn(string? upn) => upn is not null && upn == upn.Trim() && upn.Length <= 113 && upn.Split('@') is [var local, var domain] &&
         local.Length is > 0 and <= 64 && local.All(x => char.IsAsciiLetterOrDigit(x) || "'.-_!#^~".Contains(x)) && domain.Equals("my.nelson.edu", StringComparison.OrdinalIgnoreCase);
 }
