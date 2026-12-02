@@ -17,7 +17,8 @@ const path=require('node:path');
   else if(/^\/css\/account-recovery(?:\.[a-zA-Z0-9]+)?\.css$/.test(route)){file=path.join(root,'src/CampusFlow.Web/wwwroot/css/account-recovery.css');type='text/css';}
   else if(/^\/images\/tenants\/nelson\/logo-stacked(?:\.[a-zA-Z0-9]+)?\.png$/.test(route)){file=path.join(root,'src/CampusFlow.Web/wwwroot/images/tenants/nelson/logo-stacked.png');type='image/png';}
   else{response.writeHead(route==='/favicon.ico'?204:404);response.end();return;}
-  response.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});response.end(fs.readFileSync(file));
+  const headers=stages.includes(route.slice(1))?JSON.parse(fs.readFileSync(path.join(fixtures,route.slice(1)+'.headers.json'),'utf8')):{};
+  response.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store','Referrer-Policy':'no-referrer',...headers});response.end(fs.readFileSync(file));
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const browser=await chromium.launch({headless:true,executablePath:process.env.CF028_UI_BROWSER||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
@@ -34,19 +35,32 @@ const path=require('node:path');
     assert.equal(await page.locator('.recovery-brand img').evaluate(img=>img.complete&&img.naturalWidth>0),true,'Nelson logo must load');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'Horizontal overflow '+stage+' '+size.label);
     assert.equal(await page.locator('a[href="/Account/MicrosoftLogin"]').count(),1);
-    assert.equal(await page.locator('script').count(),0);
+    assert.equal(await page.locator('script').count(),stage==='identity'?1:0);
     assert.deepEqual(await page.evaluate(()=>[Object.keys(localStorage).length,Object.keys(sessionStorage).length]),[0,0]);
     if(['complete','unavailable','unknown'].includes(stage))assert.equal(await page.locator('form').count(),0);
     if(stage==='identity'){
-     assert.equal(await page.locator('input[type="password"]').count(),3);
+     assert.equal(await page.locator('input[type="password"]').count(),1);
      assert.equal(await page.locator('input[name="Input.Password"]').count(),0);
-     const ssnTops=await page.locator('.recovery-ssn-fields input').evaluateAll(inputs=>inputs.map(input=>input.getBoundingClientRect().top));
-     assert.ok(Math.max(...ssnTops)-Math.min(...ssnTops)<=1,'SSN input tops must align');
      await page.locator('input[name="Input.FirstName"]').fill('Synthetic');
      await page.locator('input[name="Input.LastName"]').fill('Student');
-     await page.locator('input[name="Input.SsnFirst"]').fill('000');
-     await page.locator('input[name="Input.SsnMiddle"]').fill('00');
-     await page.locator('input[name="Input.SsnLast"]').fill('1234');
+     const ssn=page.locator('input[name="Input.Ssn"]');
+     await ssn.pressSequentially('000001234');
+     assert.equal(await ssn.inputValue(),'000-00-1234','Typing inserts SSN dashes');
+     assert.equal(await ssn.getAttribute('type'),'password','SSN stays masked');
+     await ssn.evaluate(input=>input.setSelectionRange(4,4));await ssn.press('Backspace');
+     assert.equal(await ssn.inputValue(),'000-01-234','Backspace across a dash removes the adjacent digit');
+     await ssn.fill('000001234');
+     assert.equal(await ssn.inputValue(),'000-00-1234','Pasted digits are formatted');
+     await ssn.evaluate(input=>input.setSelectionRange(3,3));await ssn.press('Delete');
+     assert.equal(await ssn.inputValue(),'000-01-234','Forward delete across a dash works');
+     await ssn.fill('000-00-1234');
+     await ssn.evaluate(input=>input.setSelectionRange(4,6));await page.keyboard.insertText('99');
+     assert.equal(await ssn.inputValue(),'000-99-1234','Replacing selected digits preserves separators');
+     await ssn.press('ControlOrMeta+A');await ssn.press('Backspace');
+     assert.equal(await ssn.inputValue(),'','Clearing does not leave separators');
+     await ssn.fill('000-00-1234');
+     await page.evaluate(()=>{const script=document.createElement('script');script.textContent='window.unapprovedRecoveryScriptRan=true';document.body.append(script);});
+     assert.equal(await page.evaluate(()=>window.unapprovedRecoveryScriptRan),undefined,'CSP blocks scripts without the response nonce');
      await page.locator('input[name="Input.BirthDate"]').fill('2000-01-02');
      assert.equal(await page.locator('form').evaluate(form=>form.checkValidity()),true);
      await page.locator('form').evaluate(form=>form.reset());
@@ -62,6 +76,11 @@ const path=require('node:path');
    }
    await page.close();
   }
+  const plain=await browser.newPage({javaScriptEnabled:false});
+  await plain.goto(`http://127.0.0.1:${server.address().port}/identity`);
+  await plain.locator('input[name="Input.FirstName"]').fill('Synthetic');await plain.locator('input[name="Input.LastName"]').fill('Student');await plain.locator('input[name="Input.BirthDate"]').fill('2000-01-02');
+  for(const ssn of ['000001234','000-00-1234']){await plain.locator('input[name="Input.Ssn"]').fill(ssn);assert.equal(await plain.locator('form').evaluate(form=>form.checkValidity()),true,'Identity form still works without JavaScript');}
+  await plain.close();scenarios.push('identity without JavaScript');
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}
  console.log(JSON.stringify({scenarioCount:scenarios.length,scenarios,realRazorFixtures:true,liveServiceCalled:false}));
 })().catch(error=>{console.error(error);process.exitCode=1;});

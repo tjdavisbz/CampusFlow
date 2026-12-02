@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using CampusFlow.AccountRecovery;
 using CampusFlow.AdvisorPortal;
@@ -29,6 +30,7 @@ public sealed class PasswordResetModel(IAccountRecoveryWorkflow workflow, IConfi
     public RecoveryStep Step { get; private set; } = RecoveryStep.Identity;
     public string? Question { get; private set; }
     public string? Feedback { get; private set; }
+    public string ScriptNonce { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
 
     public Task<IActionResult> OnGetAsync() => ExecuteAsync(() =>
         workflow.ResumeAsync(Ticket(), ClientAddress(), HttpContext.RequestAborted));
@@ -91,7 +93,7 @@ public sealed class PasswordResetModel(IAccountRecoveryWorkflow workflow, IConfi
         Response.Headers["Referrer-Policy"] = "no-referrer";
         Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
         Response.Headers["X-Frame-Options"] = "DENY";
-        Response.Headers["Content-Security-Policy"] = "default-src 'self'; script-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+        Response.Headers["Content-Security-Policy"] = $"default-src 'self'; script-src 'nonce-{ScriptNonce}'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
         var available = workflow.IsAvailable;
         var trustedClient = !RecoveryClientAddress.RequiresTrustedProxy(config) || RecoveryClientAddress.Resolve(HttpContext, config!) is not null;
         var impersonating = IsImpersonating();
@@ -160,13 +162,16 @@ public sealed class PasswordResetModel(IAccountRecoveryWorkflow workflow, IConfi
     private bool TryIdentity(out AccountRecoveryIdentity? identity)
     {
         identity = null;
+        var ssn = Input.Ssn?.Trim() ?? "";
+        if (ssn.Length == 11 && ssn[3] == '-' && ssn[6] == '-')
+            ssn = ssn.Remove(6, 1).Remove(3, 1);
         if (string.IsNullOrWhiteSpace(Input.FirstName) || string.IsNullOrWhiteSpace(Input.LastName) ||
             Input.FirstName.Length > 100 || Input.LastName.Length > 100 ||
-            !Digits(Input.SsnFirst, 3) || !Digits(Input.SsnMiddle, 2) || !Digits(Input.SsnLast, 4) ||
+            !Digits(ssn, 9) ||
             !DateOnly.TryParseExact(Input.BirthDate, "yyyy-MM-dd", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var birthDate)) return false;
         identity = new AccountRecoveryIdentity { FirstName = Input.FirstName.Trim(), LastName = Input.LastName.Trim(),
-            Ssn = Input.SsnFirst + Input.SsnMiddle + Input.SsnLast, BirthDate = birthDate };
+            Ssn = ssn, BirthDate = birthDate };
         return true;
     }
 
@@ -175,7 +180,7 @@ public sealed class PasswordResetModel(IAccountRecoveryWorkflow workflow, IConfi
     private void ClearInputs()
     {
         Input ??= new RecoveryInput();
-        Input.FirstName = Input.LastName = Input.SsnFirst = Input.SsnMiddle = Input.SsnLast =
+        Input.FirstName = Input.LastName = Input.Ssn =
             Input.BirthDate = Input.Answer = Input.Password = Input.Confirmation = "";
         Input = new RecoveryInput(); ModelState.Clear();
     }
@@ -185,9 +190,7 @@ public sealed class PasswordResetModel(IAccountRecoveryWorkflow workflow, IConfi
     {
         public string FirstName { get; set; } = "";
         public string LastName { get; set; } = "";
-        public string SsnFirst { get; set; } = "";
-        public string SsnMiddle { get; set; } = "";
-        public string SsnLast { get; set; } = "";
+        public string Ssn { get; set; } = "";
         public string BirthDate { get; set; } = "";
         public string Answer { get; set; } = "";
         public string Password { get; set; } = "";

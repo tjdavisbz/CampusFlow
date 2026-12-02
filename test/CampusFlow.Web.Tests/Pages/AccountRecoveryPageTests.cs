@@ -36,7 +36,7 @@ public sealed class AccountRecoveryPageTests
         return new PasswordResetModel(workflow) { PageContext = new PageContext { HttpContext = context } };
     }
     private static PasswordResetModel.RecoveryInput Identity() => new()
-    { FirstName = "Synthetic", LastName = "Student", SsnFirst = "000", SsnMiddle = "00", SsnLast = "1234", BirthDate = "2000-01-02" };
+    { FirstName = "Synthetic", LastName = "Student", Ssn = "000-00-1234", BirthDate = "2000-01-02" };
     private static void AssertCleared(PasswordResetModel page, PasswordResetModel.RecoveryInput? old = null)
     {
         Assert.Empty(page.ModelState);
@@ -58,7 +58,7 @@ public sealed class AccountRecoveryPageTests
         var fake = new FakeWorkflow { Next = new() { Step = RecoveryStep.Question, Ticket = OpaqueTicket, Question = "Synthetic question?" } };
         var page = Page(fake); var input = Identity(); page.Input = input;
         page.Request.Headers["X-Forwarded-For"] = "203.0.113.99";
-        page.ModelState.SetModelValue("Input.SsnFirst", "000", "000");
+        page.ModelState.SetModelValue("Input.Ssn", "000-00-1234", "000-00-1234");
         page.ModelState.AddModelError("Input.Answer", "Synthetic secret must not survive rendering");
         Assert.IsType<PageResult>(await page.OnPostIdentityAsync());
         Assert.Equal(1, fake.Starts); Assert.Equal("000001234", fake.SeenIdentity!.Ssn);
@@ -73,10 +73,34 @@ public sealed class AccountRecoveryPageTests
     {
         var fake = new FakeWorkflow(); var page = Page(fake); var input = Identity(); page.Input = input;
         switch (invalid) { case "first": input.FirstName = null!; break; case "last": input.LastName = ""; break;
-            case "ssn-first": input.SsnFirst = null!; break; case "ssn-middle": input.SsnMiddle = "x2"; break;
-            case "ssn-last": input.SsnLast = "12"; break; case "birth": input.BirthDate = "not-a-date"; break; }
+            case "ssn-first": input.Ssn = null!; break; case "ssn-middle": input.Ssn = "000-x2-1234"; break;
+            case "ssn-last": input.Ssn = "000-00-12"; break; case "birth": input.BirthDate = "not-a-date"; break; }
         Assert.IsType<PageResult>(await page.OnPostIdentityAsync()); Assert.Equal(0, fake.Starts);
         Assert.Equal(RecoveryStep.Identity, page.Step); AssertCleared(page, input);
+    }
+    [Theory]
+    [InlineData("000001234")]
+    [InlineData("000-00-1234")]
+    [InlineData(" 000-00-1234 ")]
+    public async Task Single_ssn_field_accepts_digits_or_dashes_and_passes_only_nine_digits(string ssn)
+    {
+        var fake = new FakeWorkflow(); var page = Page(fake); var input = Identity();
+        input.Ssn = ssn; page.Input = input;
+        await page.OnPostIdentityAsync();
+        Assert.Equal(1, fake.Starts); Assert.Equal("000001234", fake.SeenIdentity!.Ssn);
+        AssertCleared(page, input);
+    }
+    [Theory]
+    [InlineData("000-001-234")]
+    [InlineData("000--001234")]
+    [InlineData("0000012345")]
+    [InlineData("000 00 1234")]
+    [InlineData("000-00-123x")]
+    public async Task Malformed_single_ssn_never_reaches_identity_verification(string ssn)
+    {
+        var fake = new FakeWorkflow(); var page = Page(fake); page.Input = Identity(); page.Input.Ssn = ssn;
+        await page.OnPostIdentityAsync();
+        Assert.Equal(0, fake.Starts); AssertCleared(page);
     }
     [Fact] public async Task Verification_ticket_is_only_written_to_a_host_scoped_secure_cookie()
     {
@@ -227,7 +251,14 @@ public sealed class AccountRecoveryRenderedPageTests : CampusFlowWebTestBase
         else Assert.Null(forms);
         if(step==RecoveryStep.Identity)
         {
-            foreach(var name in new[]{"SsnFirst","SsnMiddle","SsnLast"})Assert.Equal("password",doc.DocumentNode.SelectSingleNode("//input[@name='Input."+name+"']")!.GetAttributeValue("type",""));
+            Assert.Equal("password", doc.DocumentNode.SelectSingleNode("//input[@name='Input.Ssn']")!.GetAttributeValue("type", ""));
+            Assert.Single(doc.DocumentNode.SelectNodes("//input[@type='password']")!);
+            var script = Assert.Single(doc.DocumentNode.SelectNodes("//script")!);
+            var nonce = script.GetAttributeValue("nonce", "");
+            Assert.NotEmpty(nonce);
+            Assert.Contains("script-src 'nonce-" + nonce + "'", response.Headers.GetValues("Content-Security-Policy").Single());
+            Assert.DoesNotContain("unsafe-inline", response.Headers.GetValues("Content-Security-Policy").Single());
+            Assert.DoesNotContain("First 3 digits", html);
             Assert.Null(doc.DocumentNode.SelectSingleNode("//input[@name='Input.Password']"));
         }
         if(step==RecoveryStep.Question)Assert.Null(doc.DocumentNode.SelectSingleNode("//input[@name='Input.Password']"));
@@ -243,7 +274,7 @@ public sealed class AccountRecoveryRenderedPageTests : CampusFlowWebTestBase
             Assert.DoesNotContain("change it again",html,StringComparison.OrdinalIgnoreCase);
         Assert.Single(doc.DocumentNode.SelectNodes("//a[@href='/Account/MicrosoftLogin']")!);
         if(Environment.GetEnvironmentVariable("CF028_UI_HTML_DIR") is {Length:>0} dir)
-        {Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,step.ToString().ToLowerInvariant()+".html"),html);}
+        {Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,step.ToString().ToLowerInvariant()+".html"),html);File.WriteAllText(Path.Combine(dir,step.ToString().ToLowerInvariant()+".headers.json"),System.Text.Json.JsonSerializer.Serialize(new Dictionary<string,string>{{"Content-Security-Policy",response.Headers.GetValues("Content-Security-Policy").Single()}}));}
     }
     [Fact] public async Task Valid_csrf_form_post_can_complete_without_echoing_either_password()
     {
