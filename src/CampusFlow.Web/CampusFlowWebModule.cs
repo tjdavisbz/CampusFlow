@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 using CampusFlow.EntityFrameworkCore;
 using CampusFlow.Localization;
@@ -151,6 +152,7 @@ public class CampusFlowWebModule : AbpModule
         context.Services.AddTransient<IBillApprovalMailSender, AzureBillApprovalMailSender>();
         context.Services.AddTransient<ICurrentStudentView, CurrentStudentView>();
         context.Services.AddTransient<CampusFlow.AdvisorPortal.ICurrentSchedulerView, CurrentSchedulerView>();
+        context.Services.AddTransient<CampusFlow.AccountRecovery.IAccountRecoveryWorkflow, CampusFlow.Web.AccountRecovery.AccountRecoveryWorkflow>();
         context.Services.AddHttpContextAccessor();
         context.Services.AddTransient<CampusFlow.Web.Students.IStudentTermSelection, CampusFlow.Web.Students.StudentTermSelection>();
         context.Services.Configure<PayflowOptions>(configuration.GetSection(PayflowOptions.SectionName));
@@ -184,6 +186,13 @@ public class CampusFlowWebModule : AbpModule
                 options.KnownIPNetworks.Clear();
                 options.KnownProxies.Clear();
             });
+        }
+
+        if (CampusFlow.Web.AccountRecovery.RecoveryClientAddress.RequiresTrustedProxy(configuration) &&
+            CampusFlow.Web.AccountRecovery.RecoveryClientAddress.HasConfiguration(configuration))
+        {
+            Configure<ForwardedHeadersOptions>(options =>
+                CampusFlow.Web.AccountRecovery.RecoveryClientAddress.ConfigureForwarding(options, configuration));
         }
 
         if (hostingEnvironment.IsDevelopment())
@@ -402,6 +411,20 @@ public class CampusFlowWebModule : AbpModule
         var app = context.GetApplicationBuilder();
         var env = context.GetEnvironment();
 
+        var recoveryProxyObserved = 0;
+        app.Use(async (http, next) =>
+        {
+            // Record the internal ingress once for recovery readiness. Never log
+            // a public client address, submitted details, or forwarded headers.
+            if (Microsoft.AspNetCore.Http.HttpMethods.IsGet(http.Request.Method) &&
+                http.Request.Path.Equals("/Account/PasswordReset", StringComparison.OrdinalIgnoreCase) &&
+                CampusFlow.Web.AccountRecovery.RecoveryClientAddress.LinkLocalPeer(http) is string peer &&
+                System.Threading.Interlocked.Exchange(ref recoveryProxyObserved, 1) == 0)
+                app.ApplicationServices.GetRequiredService<Microsoft.Extensions.Logging.ILoggerFactory>()
+                    .CreateLogger("CampusFlow.AccountRecovery.ProxyReadiness")
+                    .LogInformation("Recovery ingress proxy observed: {ProxyAddress}", peer);
+            await next();
+        });
         app.UseForwardedHeaders();
 
         if (env.IsDevelopment())

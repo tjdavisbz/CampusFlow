@@ -95,6 +95,13 @@ public class CampusFlowEntityFrameworkCoreModule : AbpModule
         context.Services.AddTransient<IStudentInformationSystemAwardCodeMaintenance, ThesisElementsAwardCodeMaintenance>();
         context.Services.AddTransient<CampusFlow.Chapel.IChapelDormLookup, ElementsChapelDormLookup>();
         context.Services.AddTransient<IStudentPrimaryProgramLookup, ElementsPrimaryProgramLookup>();
+        context.Services.AddTransient<CampusFlow.AccountRecovery.IAccountRecoveryIdentitySource, CampusFlow.AccountRecovery.LegacyAccountRecoveryIdentitySource>();
+        context.Services.AddTransient<CampusFlow.AccountRecovery.IAccountRecoveryDirectory>(services =>
+            services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["PasswordRecovery:Backend"] is "MicrosoftWriteback" or "MicrosoftPasswordProfile"
+                ? new CampusFlow.AccountRecovery.MicrosoftWritebackAccountRecoveryDirectory(services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(), services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CampusFlow.AccountRecovery.MicrosoftWritebackAccountRecoveryDirectory>>())
+                : new CampusFlow.AccountRecovery.MicrosoftAccountRecoveryDirectory(services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()));
+        context.Services.AddTransient<CampusFlow.AccountRecovery.IAccountRecoveryVerificationStore, CampusFlow.AccountRecovery.AccountRecoveryVerificationStore>();
+        context.Services.AddTransient<CampusFlow.AccountRecovery.IAccountRecoveryRequestStore, CampusFlow.AccountRecovery.AccountRecoveryRequestStore>();
         context.Services.AddMemoryCache();
 
         context.Services.AddAbpDbContext<CampusFlowDbContext>(options =>
