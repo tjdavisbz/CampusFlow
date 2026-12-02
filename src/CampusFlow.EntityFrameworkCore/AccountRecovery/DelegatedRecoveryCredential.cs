@@ -33,7 +33,7 @@ public sealed class DelegatedRecoveryCredential
         var client = Client();
         byte[]? serialized = null;
         client.UserTokenCache.SetAfterAccess(args => { if (args.HasStateChanged) serialized = args.TokenCache.SerializeMsalV3(); });
-        var result = await client.AcquireTokenWithDeviceCode(WritebackRecoverySettings.Scopes, showDeviceCode).ExecuteAsync(ct);
+        var result = await client.AcquireTokenWithDeviceCode(_settings.RequiredScopes, showDeviceCode).ExecuteAsync(ct);
         if (!AccountMatches(result.Account) || !TokenMatches(FromResult(result), _settings) || serialized is null)
             throw new InvalidOperationException("Sign in with the configured recovery service account.");
         await _cache.WriteAsync(serialized, ct);
@@ -50,7 +50,7 @@ public sealed class DelegatedRecoveryCredential
         client.UserTokenCache.SetAfterAccess(args => { if (args.HasStateChanged) serialized = args.TokenCache.SerializeMsalV3(); });
         var accounts = (await client.GetAccountsAsync()).Where(AccountMatches).ToArray();
         if (accounts.Length != 1) throw new InvalidOperationException("Recovery authorization is unavailable.");
-        var result = await client.AcquireTokenSilent(WritebackRecoverySettings.Scopes, accounts[0]).WithForceRefresh(forceRefresh).ExecuteAsync(ct);
+        var result = await client.AcquireTokenSilent(_settings.RequiredScopes, accounts[0]).WithForceRefresh(forceRefresh).ExecuteAsync(ct);
         if (!AccountMatches(result.Account) || !TokenMatches(FromResult(result), _settings))
             throw new InvalidOperationException("Recovery authorization is unavailable.");
         await _cache.WriteAsync(serialized, ct);
@@ -71,7 +71,7 @@ public sealed class DelegatedRecoveryCredential
         token.ServiceId == settings.ServiceId && token.ClientId == settings.ClientId &&
         string.Equals(token.ServiceUpn, settings.ServiceUpn, StringComparison.OrdinalIgnoreCase) &&
         token.Resource == "https://graph.microsoft.com" && token.ExpiresOn > DateTimeOffset.UtcNow.AddSeconds(60) &&
-        WritebackRecoverySettings.Scopes.All(required => token.Scopes.Any(scope =>
+        settings.RequiredScopes.All(required => token.Scopes.Any(scope =>
             string.Equals(scope, required, StringComparison.Ordinal) ||
             string.Equals(scope, required["https://graph.microsoft.com/".Length..], StringComparison.Ordinal)));
 }

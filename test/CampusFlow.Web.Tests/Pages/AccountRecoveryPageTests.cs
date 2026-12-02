@@ -232,6 +232,15 @@ public sealed class AccountRecoveryRenderedPageTests : CampusFlowWebTestBase
         }
         if(step==RecoveryStep.Question)Assert.Null(doc.DocumentNode.SelectSingleNode("//input[@name='Input.Password']"));
         if(step==RecoveryStep.Password)Assert.Equal(2,doc.DocumentNode.SelectNodes("//input[@type='password']")!.Count);
+        if(step==RecoveryStep.Unknown)
+        {
+            Assert.Contains("Continue to sign in",html);
+            Assert.DoesNotContain("could not confirm",html,StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Your password was updated",html);
+            Assert.Null(doc.DocumentNode.SelectSingleNode("//*[@role='alert']"));
+        }
+        if(step is RecoveryStep.Password or RecoveryStep.Complete)
+            Assert.DoesNotContain("change it again",html,StringComparison.OrdinalIgnoreCase);
         Assert.Single(doc.DocumentNode.SelectNodes("//a[@href='/Account/MicrosoftLogin']")!);
         if(Environment.GetEnvironmentVariable("CF028_UI_HTML_DIR") is {Length:>0} dir)
         {Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,step.ToString().ToLowerInvariant()+".html"),html);}

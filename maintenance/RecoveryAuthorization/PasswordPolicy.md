@@ -1,6 +1,24 @@
 # Student password requirements
 
-For synchronized students, password writeback enforces the student's effective on-premises AD policy, including any fine-grained policy, password history, minimum age, complexity and custom filters. The CampusFlow reset page must not describe guessed tenant defaults as the complete student policy.
+`MicrosoftPasswordProfile` sets the student's chosen Microsoft password with
+`forceChangePasswordNextSignIn=false`, using the existing delegated service
+account and the approved `User-PasswordProfile.ReadWrite.All` permission. Microsoft
+enforces the password requirements for that request. A 204 response completes the
+operation; no asynchronous status lookup is used. The controlled personal test
+confirmed sign-in without another password change. On-premises writeback for this
+method remains a separate follow-up and is not a blocker for the personal nonprod
+activation pilot. Do not claim it has been verified.
+
+Legacy `MicrosoftWriteback` mode uses the authentication-method reset API, which
+requires another password change at sign-in. Its writeback flow enforces the
+student's effective on-premises AD policy, including any fine-grained policy,
+password history, minimum age, complexity and custom filters. The CampusFlow reset
+page must not describe guessed tenant defaults as the complete student policy.
+
+Both modes retain the student allowlist, verification, service identity and
+one-use request controls. A lost reply offers sign-in without displaying a
+failure or retrying the password write. Internal uncertainty is retained for
+review; explicit policy rejections remain retryable within the existing bounds.
 
 `Get-StudentPasswordPolicy.ps1` reads the effective AD policy for one selected student, falling back to that account's domain default when there is no fine-grained policy. Run it on a domain-connected Windows computer with the ActiveDirectory PowerShell module (RSAT), using a permitted signed-in account:
 

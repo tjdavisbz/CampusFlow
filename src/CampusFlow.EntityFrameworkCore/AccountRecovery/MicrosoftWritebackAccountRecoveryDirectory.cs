@@ -16,7 +16,7 @@ using Volo.Abp.Auditing;
 
 namespace CampusFlow.AccountRecovery;
 
-/// <summary>Microsoft's delegated reset operation supports hybrid writeback. A POST is sent once; only status GETs are polled.</summary>
+/// <summary>Delegated student recovery. Password-profile mode sets the chosen password once without a second-change prompt; legacy writeback mode retains its original operation polling.</summary>
 [DisableAuditing]
 public sealed class MicrosoftWritebackAccountRecoveryDirectory : IAccountRecoveryDirectory
 {
@@ -43,6 +43,8 @@ public sealed class MicrosoftWritebackAccountRecoveryDirectory : IAccountRecover
         _operationTimeout = operationTimeout ?? TimeSpan.FromMinutes(2);
     }
     public bool IsConfigured => _settings.RuntimeConfigured && _authorized();
+    // This permits Microsoft credential recovery for a synchronized identity;
+    // password-profile mode does not attest that on-premises writeback completed.
     public bool SupportsSynchronizedAccounts => IsConfigured;
     public async Task<RecoveryDirectoryAccount?> FindAsync(string upn, CancellationToken ct = default)
     {
@@ -99,6 +101,8 @@ public sealed class MicrosoftWritebackAccountRecoveryDirectory : IAccountRecover
         // Once a reset can be submitted, finish its status check independently
         // of a browser disconnect, without retrying the POST.
         using var deadline = new CancellationTokenSource(_operationTimeout);
+        if (_settings.UsesPasswordProfile)
+            return await UpdatePasswordProfileAsync(account, password, token, deadline.Token);
         using var write = Request(HttpMethod.Post, Graph + "users/" + account.ObjectId.ToString("D") + "/authentication/methods/" + PasswordMethod + "/resetPassword", token);
         write.Content = new StringContent(JsonSerializer.Serialize(new { newPassword = password }), Encoding.UTF8, "application/json");
         var phase = "reset-response";
@@ -140,6 +144,34 @@ public sealed class MicrosoftWritebackAccountRecoveryDirectory : IAccountRecover
         {
             var kind = ex is OperationCanceledException ? "timeout" : ex is JsonException or InvalidOperationException or FormatException or ArgumentException ? "format" : "transport";
             return Unconfirmed(phase + "-" + kind);
+        }
+    }
+    private async Task<RecoveryPasswordWriteResult> UpdatePasswordProfileAsync(RecoveryDirectoryAccount account,
+        string password, RecoveryAccessToken token, CancellationToken ct)
+    {
+        using var write = Request(HttpMethod.Patch, Graph + "users/" + account.ObjectId.ToString("D"), token);
+        write.Content = new StringContent(JsonSerializer.Serialize(new
+        {
+            passwordProfile = new { password, forceChangePasswordNextSignIn = false }
+        }), Encoding.UTF8, "application/json");
+        try
+        {
+            // 204 completes this API. There is no asynchronous operation URL to
+            // query, and no confirmation GET that can turn success into an error.
+            using var response = await _http.SendAsync(write, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (response.StatusCode == HttpStatusCode.NoContent) return RecoveryPasswordWriteResult.Accepted;
+            if (response.StatusCode == HttpStatusCode.BadRequest &&
+                MicrosoftAccountRecoveryDirectory.IsPasswordPolicyError(await response.Content.ReadAsStringAsync(ct)))
+                return RecoveryPasswordWriteResult.PolicyRejected;
+            if (response.IsSuccessStatusCode || (int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.RequestTimeout)
+                return Unconfirmed("password-profile-response", (int)response.StatusCode);
+            return RecoveryPasswordWriteResult.Unavailable;
+        }
+        catch (Exception ex) when (Expected(ex))
+        {
+            // A lost reply does not prove failure. Retain the one-use claim and
+            // let the page offer sign-in without issuing another password write.
+            return Unconfirmed("password-profile-transport");
         }
     }
     private RecoveryPasswordWriteResult Unconfirmed(string stage, int? status = null)

@@ -11,6 +11,7 @@ public sealed class RecoveryBackendRegistrationTests : CampusFlowEntityFramework
 {
     [Theory]
     [InlineData("MicrosoftWriteback", typeof(MicrosoftWritebackAccountRecoveryDirectory))]
+    [InlineData("MicrosoftPasswordProfile", typeof(MicrosoftWritebackAccountRecoveryDirectory))]
     [InlineData("CloudOnly", typeof(MicrosoftAccountRecoveryDirectory))]
     public void Actual_host_resolves_the_explicitly_selected_recovery_backend(string backend, Type expected)
     {

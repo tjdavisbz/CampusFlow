@@ -8,6 +8,9 @@ internal sealed class WritebackRecoverySettings(IConfiguration config)
 {
     internal const string Prefix = "PasswordRecovery:";
     internal static readonly string[] Scopes = ["https://graph.microsoft.com/User.Read.All", "https://graph.microsoft.com/UserAuthenticationMethod.ReadWrite.All"];
+    internal static readonly string[] PasswordProfileScopes = ["https://graph.microsoft.com/User.Read.All", "https://graph.microsoft.com/User-PasswordProfile.ReadWrite.All"];
+    internal bool UsesPasswordProfile => config[Prefix + "Backend"] == "MicrosoftPasswordProfile";
+    internal string[] RequiredScopes => UsesPasswordProfile ? PasswordProfileScopes : Scopes;
     internal string Environment => string.Equals(config["App:EnvironmentLabel"], "NON-PRODUCTION", StringComparison.OrdinalIgnoreCase) ? "nonprod" : "production";
     internal Guid ClientId => Guid.TryParse(config[Prefix + "DelegatedClientId"], out var id) ? id : Guid.Empty;
     internal Guid ServiceId => Guid.TryParse(config[Prefix + "ServiceAccount:ObjectId"], out var id) ? id : Guid.Empty;
@@ -28,7 +31,7 @@ internal sealed class WritebackRecoverySettings(IConfiguration config)
                 var label = config["App:EnvironmentLabel"];
                 return (Environment == "nonprod" || string.IsNullOrWhiteSpace(label) || string.Equals(label, "PRODUCTION", StringComparison.OrdinalIgnoreCase)) &&
                     config["ASPNETCORE_ENVIRONMENT"] == (Environment == "nonprod" ? "Staging" : "Production") && config.GetValue<bool>("App:DisablePII") &&
-                    string.Equals(config[Prefix + "Backend"], "MicrosoftWriteback", StringComparison.Ordinal) &&
+                    config[Prefix + "Backend"] is "MicrosoftWriteback" or "MicrosoftPasswordProfile" &&
                     Guid.TryParse(config[Prefix + "DirectoryTenantId"], out var tenant) && tenant == MicrosoftAccountRecoveryDirectory.NelsonDirectoryTenantId &&
                     ClientId != Guid.Empty && ServiceId != Guid.Empty && EncryptionKey is not null &&
                     ServiceUpn == ServiceUpn.Trim() && ServiceUpn.Split('@') is [var local, var domain] && local.Length > 0 &&

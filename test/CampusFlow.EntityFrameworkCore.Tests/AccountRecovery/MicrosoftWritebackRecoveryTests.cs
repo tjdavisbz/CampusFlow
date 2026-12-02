@@ -32,16 +32,58 @@ public sealed class MicrosoftWritebackRecoveryTests
         ["App:SelfUrl"]="https://my-np.nelson.edu", ["App:DisablePII"]="true"
     };
     private static IConfigurationRoot Configuration(Dictionary<string,string?>? settings=null) => new ConfigurationBuilder().AddInMemoryCollection(settings??Settings()).Build();
-    private static RecoveryAccessToken Token(string? changed=null) => new("opaque-graph-token",
+    private static RecoveryAccessToken Token(string? changed=null, bool profile=false) => new("opaque-graph-token",
         changed=="tid" ? Guid.NewGuid() : MicrosoftAccountRecoveryDirectory.NelsonDirectoryTenantId,
         changed=="oid" ? Guid.NewGuid() : Service, "synthetic.service@nelson.edu",
         changed=="appid" ? Guid.NewGuid() : Client,
         changed=="aud" ? "https://untrusted.invalid" : "https://graph.microsoft.com",
-        changed=="app-only" ? [] : changed=="scp" ? ["User.Read.All"] : ["User.Read.All", "UserAuthenticationMethod.ReadWrite.All"],
+        changed=="app-only" ? [] : changed=="scp" ? ["User.Read.All"] : profile && changed!="legacy-scope"
+            ? ["User.Read.All", "User-PasswordProfile.ReadWrite.All"] : ["User.Read.All", "UserAuthenticationMethod.ReadWrite.All"],
         DateTimeOffset.UtcNow.AddMinutes(changed=="exp" ? -1 : 60));
-    private static (MicrosoftWritebackAccountRecoveryDirectory Adapter, Handler Http) Setup(IConfiguration? config=null,string? changedToken=null,bool authorized=true, TimeSpan? lookupTimeout=null, TimeSpan? operationTimeout=null, Action<string,int?>? diagnostic=null)
+    private static (MicrosoftWritebackAccountRecoveryDirectory Adapter, Handler Http) Setup(IConfiguration? config=null,string? changedToken=null,bool authorized=true, TimeSpan? lookupTimeout=null, TimeSpan? operationTimeout=null, Action<string,int?>? diagnostic=null, bool profile=false)
     {
-        var http=new Handler();return(new(config??Configuration(),new HttpClient(http){Timeout=Timeout.InfiniteTimeSpan},_=>Task.FromResult(Token(changedToken)),()=>authorized,(_,_)=>Task.CompletedTask,diagnostic,lookupTimeout,operationTimeout),http);
+        if(config is null && profile){var values=Settings();values["PasswordRecovery:Backend"]="MicrosoftPasswordProfile";config=Configuration(values);}
+        var http=new Handler();return(new(config??Configuration(),new HttpClient(http){Timeout=Timeout.InfiniteTimeSpan},_=>Task.FromResult(Token(changedToken,profile)),()=>authorized,(_,_)=>Task.CompletedTask,diagnostic,lookupTimeout,operationTimeout),http);
+    }
+    [Fact] public async Task Password_profile_completion_sets_the_final_password_once_without_a_poll_or_second_change()
+    {
+        var(a,h)=Setup(profile:true);h.WriteStatus=HttpStatusCode.NoContent;h.PollStatus=HttpStatusCode.Forbidden;
+        Assert.Equal(Account(),await a.FindAsync(Upn));
+        Assert.Equal(RecoveryPasswordWriteResult.Accepted,await a.ResetAsync(Account(),"Synthetic-Password-947!"));
+        Assert.Equal(1,h.Writes);Assert.Equal(0,h.Polls);Assert.Equal(HttpMethod.Patch,h.WriteMethod);
+        Assert.Equal("/v1.0/users/"+Student.ToString("D"),h.WritePath);
+        var profile=Assert.Single(h.Body!);Assert.Equal("passwordProfile",profile.Key);
+        Assert.Equal("Synthetic-Password-947!",profile.Value!["password"]!.GetValue<string>());
+        Assert.False(profile.Value["forceChangePasswordNextSignIn"]!.GetValue<bool>());
+    }
+    [Theory]
+    [InlineData(202,RecoveryPasswordWriteResult.Unknown)] [InlineData(400,RecoveryPasswordWriteResult.PolicyRejected)]
+    [InlineData(403,RecoveryPasswordWriteResult.Unavailable)] [InlineData(429,RecoveryPasswordWriteResult.Unavailable)]
+    [InlineData(408,RecoveryPasswordWriteResult.Unknown)] [InlineData(500,RecoveryPasswordWriteResult.Unknown)]
+    public async Task Password_profile_explicit_rejections_and_uncertain_replies_never_send_a_second_write(int status,RecoveryPasswordWriteResult expected)
+    {
+        var(a,h)=Setup(profile:true);h.WriteStatus=(HttpStatusCode)status;
+        Assert.Equal(expected,await a.ResetAsync(Account(),"Synthetic-Password-947!"));Assert.Equal(1,h.Writes);Assert.Equal(0,h.Polls);
+    }
+    [Fact] public async Task A_lost_password_profile_reply_retains_uncertainty_without_replaying_the_write()
+    {
+        var(a,h)=Setup(profile:true);h.LoseWrite=true;
+        Assert.Equal(RecoveryPasswordWriteResult.Unknown,await a.ResetAsync(Account(),"Synthetic-Password-947!"));Assert.Equal(1,h.Writes);Assert.Equal(0,h.Polls);
+    }
+    [Fact] public async Task Password_profile_mode_requires_its_own_approved_permission()
+    {
+        var(a,h)=Setup(profile:true,changedToken:"legacy-scope");
+        Assert.Null(await a.FindAsync(Upn));Assert.Equal(RecoveryPasswordWriteResult.Unavailable,await a.ResetAsync(Account(),"Synthetic-Password-947!"));Assert.Equal(0,h.Calls);
+    }
+    [Fact] public async Task Browser_disconnect_after_the_password_profile_update_does_not_turn_success_into_failure()
+    {
+        using var browser=new CancellationTokenSource();var(a,h)=Setup(profile:true);h.WriteStatus=HttpStatusCode.NoContent;h.AfterWrite=()=>browser.Cancel();
+        Assert.Equal(RecoveryPasswordWriteResult.Accepted,await a.ResetAsync(Account(),"Synthetic-Password-947!",browser.Token));Assert.Equal(1,h.Writes);
+    }
+    [Fact] public async Task A_changed_privileged_target_cannot_receive_a_password_profile_update()
+    {
+        var(a,h)=Setup(profile:true);h.Roles["value"]=new JsonArray(new JsonObject{["@odata.type"]="#microsoft.graph.directoryRole",["id"]=Guid.NewGuid().ToString()});
+        Assert.Equal(RecoveryPasswordWriteResult.Unavailable,await a.ResetAsync(Account(),"Synthetic-Password-947!"));Assert.Equal(0,h.Writes);
     }
     [Fact]
     public async Task A_slow_reset_uses_the_operation_budget_and_returns_the_confirmed_policy_rejection()
@@ -199,7 +241,7 @@ public sealed class MicrosoftWritebackRecoveryTests
 
     private sealed class Handler:HttpMessageHandler
     {
-        internal int Calls,Writes,Polls;internal string? WritePath,PollQuery;internal JsonObject? Body;internal bool LoseWrite,CancelWrite;
+        internal int Calls,Writes,Polls;internal string? WritePath,PollQuery;internal HttpMethod? WriteMethod;internal JsonObject? Body;internal bool LoseWrite,CancelWrite;
         internal string? Location="https://graph.microsoft.com/v1.0/users/"+Student.ToString("D")+"/authentication/operations/synthetic-op";
         internal TimeSpan WriteDelay, ReadDelay;
         internal string? StatusDetail; internal string ErrorCode="PasswordTooWeak",ErrorMessage="Synthetic policy rejection";
@@ -211,9 +253,9 @@ public sealed class MicrosoftWritebackRecoveryTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
         {
             Calls++;Assert.Equal("graph.microsoft.com",request.RequestUri!.Host);
-            if(request.Method==HttpMethod.Post)
+            if(request.Method==HttpMethod.Post || request.Method==HttpMethod.Patch)
             {
-                Writes++;if(WriteDelay>TimeSpan.Zero)await Task.Delay(WriteDelay,ct);WritePath=request.RequestUri.AbsolutePath;Body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject();
+                Writes++;WriteMethod=request.Method;if(WriteDelay>TimeSpan.Zero)await Task.Delay(WriteDelay,ct);WritePath=request.RequestUri.AbsolutePath;Body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject();
                 if(LoseWrite)throw new HttpRequestException("Synthetic lost response");if(CancelWrite)throw new OperationCanceledException();
                 var response=Response(WriteStatus,new(){["error"]=new JsonObject{["code"]=ErrorCode,["message"]=ErrorMessage}});
                 if(Location is not null)response.Headers.Location=new Uri(Location);AfterWrite?.Invoke();return response;
