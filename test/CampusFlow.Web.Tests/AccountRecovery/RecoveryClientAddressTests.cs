@@ -10,6 +10,18 @@ namespace CampusFlow.AccountRecoveryTests;
 public sealed class RecoveryClientAddressTests
 {
     [Theory]
+    [InlineData("169.254.129.1", "169.254.129.1")]
+    [InlineData("::ffff:169.254.129.1", "169.254.129.1")]
+    [InlineData("203.0.113.25", null)]
+    [InlineData("127.0.0.1", null)]
+    [InlineData("::1", null)]
+    public void Readiness_observation_only_returns_the_actual_internal_link_local_peer(string peer, string? expected)
+    {
+        var context = new DefaultHttpContext(); context.Connection.RemoteIpAddress = IPAddress.Parse(peer);
+        context.Request.Headers["X-Forwarded-For"] = "169.254.130.1";
+        Assert.Equal(expected, RecoveryClientAddress.LinkLocalPeer(context));
+    }
+    [Theory]
     [InlineData("MicrosoftWriteback", true)]
     [InlineData("MicrosoftPasswordProfile", true)]
     [InlineData("Disabled", false)]

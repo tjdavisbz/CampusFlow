@@ -13,6 +13,14 @@ internal static class RecoveryClientAddress
     internal static bool RequiresTrustedProxy(IConfiguration? config) =>
         config?["PasswordRecovery:Backend"] is "MicrosoftWriteback" or "MicrosoftPasswordProfile";
     internal static bool HasConfiguration(IConfiguration config) => Trusted(config).Length > 0;
+    internal static string? LinkLocalPeer(HttpContext context)
+    {
+        var peer = context.Connection.RemoteIpAddress;
+        if (peer is null) return null;
+        peer = Normalize(peer);
+        var bytes = peer.GetAddressBytes();
+        return bytes.Length == 4 && bytes[0] == 169 && bytes[1] == 254 ? peer.ToString() : null;
+    }
     private static IPAddress[] Trusted(IConfiguration config)
     {
         var automaticForwarding = config["ASPNETCORE_FORWARDEDHEADERS_ENABLED"];
