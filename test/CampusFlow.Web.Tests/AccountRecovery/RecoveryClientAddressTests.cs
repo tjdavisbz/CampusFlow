@@ -9,6 +9,17 @@ namespace CampusFlow.AccountRecoveryTests;
 
 public sealed class RecoveryClientAddressTests
 {
+    [Theory]
+    [InlineData("MicrosoftWriteback", true)]
+    [InlineData("MicrosoftPasswordProfile", true)]
+    [InlineData("Disabled", false)]
+    [InlineData(null, false)]
+    public void Both_live_recovery_backends_require_the_verified_proxy(string? backend, bool required)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["PasswordRecovery:Backend"] = backend }).Build();
+        Assert.Equal(required, RecoveryClientAddress.RequiresTrustedProxy(config));
+    }
     private static IConfiguration Config(string proxy="10.0.0.5")=>new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
         { ["PasswordRecovery:Backend"]="MicrosoftWriteback",["PasswordRecovery:TrustedProxyIps:0"]=proxy }).Build();
     [Theory]

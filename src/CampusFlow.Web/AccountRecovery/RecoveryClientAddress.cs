@@ -10,7 +10,8 @@ namespace CampusFlow.Web.AccountRecovery;
 
 internal static class RecoveryClientAddress
 {
-    internal static bool RequiresTrustedProxy(IConfiguration? config) => config?["PasswordRecovery:Backend"] == "MicrosoftWriteback";
+    internal static bool RequiresTrustedProxy(IConfiguration? config) =>
+        config?["PasswordRecovery:Backend"] is "MicrosoftWriteback" or "MicrosoftPasswordProfile";
     internal static bool HasConfiguration(IConfiguration config) => Trusted(config).Length > 0;
     private static IPAddress[] Trusted(IConfiguration config)
     {
