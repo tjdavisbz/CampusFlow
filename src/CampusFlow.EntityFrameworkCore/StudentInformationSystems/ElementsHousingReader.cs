@@ -300,7 +300,9 @@ public class ElementsHousingReader(IConfiguration configuration, IElementsMigrat
         {
             var assignments = imported.Assignments.ToDictionary(x => x.StudentUid);
             foreach (var student in results.Where(x => x.CurrentRoom == "Not assigned"))
-                if (assignments.TryGetValue(student.StudentUid, out var assignment))
+                if (imported.RecoveredCommuters.SingleOrDefault(x => x.StudentUid == student.StudentUid) is { } commuter)
+                    student.CurrentRoom = commuter.Building + " / " + commuter.Room;
+                else if (assignments.TryGetValue(student.StudentUid, out var assignment))
                     student.CurrentRoom = assignment.Building + " / " + assignment.Room;
         }
         return results;
@@ -374,7 +376,8 @@ public class ElementsHousingReader(IConfiguration configuration, IElementsMigrat
         CancellationToken cancellationToken)
     {
         var imported = migrated is null ? null : await migrated.ReadForTermAsync(termCalendarId, cancellationToken);
-        if (imported is null || !imported.Assignments.Any(x => x.StudentUid == studentUid)) return null;
+        if (imported is null || !(imported.Assignments.Any(x => x.StudentUid == studentUid) ||
+            imported.RecoveredCommuters.Any(x => x.StudentUid == studentUid))) return null;
         var rooms = await GetRoomsAsync(imported.PeriodId, cancellationToken);
         var room = rooms.SingleOrDefault(x => x.Occupants.Any(o => o.StudentUid == studentUid));
         return room is null ? null : new StudentHousingAssignment

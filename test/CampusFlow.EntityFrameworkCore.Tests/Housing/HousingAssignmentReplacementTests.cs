@@ -50,6 +50,15 @@ public class HousingAssignmentReplacementTests
         await Assert.ThrowsAsync<HousingRequestException>(()=>Writer(http).ClearAssignmentsAsync(10,2));
         Assert.Single(http.Writes);Assert.Single(http.Rows);
     }
+    [Fact]public async Task A_recovered_commuter_can_be_removed_and_a_later_clear_does_not_resurrect_it()
+    {
+        var http=new Handler { RecoveredCommuter=true };var writer=Writer(http);
+        Assert.Equal(("Commuter","101"),await writer.GetEffectiveAssignedRoomAsync(10,2));
+        await writer.ClearAssignmentsAsync(10,2);
+        Assert.Equal(new[]{"assign:10:2:31","deallocate:10:2:31"},http.Writes);
+        Assert.Null(await writer.GetEffectiveAssignedRoomAsync(10,2));
+        await writer.ClearAssignmentsAsync(10,2);Assert.Equal(2,http.Writes.Count);
+    }
     [Fact]public async Task Clear_then_assign_installs_the_requested_target_and_can_be_repeated()
     {
         var http=new Handler();http.Rows.Add(new(10,2,32));var writer=Writer(http);
@@ -59,7 +68,7 @@ public class HousingAssignmentReplacementTests
     private static ElementsHousingAssignmentWriter Writer(Handler http,bool replicaLag=false,bool duplicate=false)
     {
         var config=HousingCapacityWriterTests.Config();var source=Substitute.For<IElementsMigratedHousingReader>();
-        source.ReadForPeriodAsync(2,Arg.Any<CancellationToken>()).Returns(_=>new ResidentialHousingImport{PeriodId=2,TermCalendarId=269,PeriodName="Spring 2027",Assignments=http.Migrated&&!http.MarkerCreated?[new(10,31,100,200,"Savell Hall","101","Test")]:[]});
+        source.ReadForPeriodAsync(2,Arg.Any<CancellationToken>()).Returns(_=>new ResidentialHousingImport{PeriodId=2,TermCalendarId=269,PeriodName="Spring 2027",Assignments=http.Migrated&&!http.MarkerCreated?[new(10,31,100,200,"Savell Hall","101","Test")]:[],RecoveredCommuters=http.RecoveredCommuter&&!http.MarkerCreated?[new(10,31,200,"Commuter","101","Test")]:[]});
         var cache=new MemoryCache(new MemoryCacheOptions());cache.Set(ElementsHousingAuthentication.Key(config),"test");
         return new(config,cache,new HttpClient(http),migratedHousing:source,
             currentAssignmentExists:(student,period,_)=>Task.FromResult(http.Rows.Any(x=>x.Student==student&&x.Period==period)),
@@ -69,7 +78,7 @@ public class HousingAssignmentReplacementTests
     private sealed record Resident(int Student,int Period,int Room);
     private sealed class Handler:HttpMessageHandler
     {
-        internal List<Resident> Rows=[];internal List<string> Writes=[];internal bool Migrated,MarkerCreated,Fail;
+        internal List<Resident> Rows=[];internal List<string> Writes=[];internal bool Migrated,RecoveredCommuter,MarkerCreated,Fail;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
         {
             var path=request.RequestUri!.AbsolutePath;object data;
