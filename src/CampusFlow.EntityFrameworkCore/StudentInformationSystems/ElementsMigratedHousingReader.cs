@@ -90,8 +90,10 @@ public sealed class ElementsMigratedHousingReader(IConfiguration configuration)
                 result.Assignments.Add(new(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2),
                     reader.GetInt32(3), reader.GetString(4), reader.GetString(5), reader.GetString(6).Trim()));
             }
+        result.RecoveredCommuters = await ElementsCommuterCatalogRecovery.ReadAsync(connection, result.PeriodId, cancellationToken);
         result.Validate();
-        result.SourceSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(result.Assignments)))).ToLowerInvariant();
+        result.SourceSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+            { result.Assignments, result.RecoveredCommuters })))).ToLowerInvariant();
         return result;
     }
 }
