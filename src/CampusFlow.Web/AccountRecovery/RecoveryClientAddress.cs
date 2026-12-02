@@ -15,11 +15,15 @@ internal static class RecoveryClientAddress
     internal static bool HasConfiguration(IConfiguration config) => Trusted(config).Length > 0;
     internal static string? LinkLocalPeer(HttpContext context)
     {
-        var peer = context.Connection.RemoteIpAddress;
+        var socket = context.Features.Get<Microsoft.AspNetCore.Connections.Features.IConnectionSocketFeature>()?.Socket;
+        var peer = socket?.RemoteEndPoint is IPEndPoint endpoint ? endpoint.Address : context.Connection.RemoteIpAddress;
         if (peer is null) return null;
         peer = Normalize(peer);
         var bytes = peer.GetAddressBytes();
-        return bytes.Length == 4 && bytes[0] == 169 && bytes[1] == 254 ? peer.ToString() : null;
+        var internalV4 = bytes.Length == 4 && (bytes[0] == 10 || bytes[0] == 127 ||
+            bytes[0] == 169 && bytes[1] == 254 || bytes[0] == 172 && bytes[1] is >= 16 and <= 31 ||
+            bytes[0] == 192 && bytes[1] == 168);
+        return internalV4 || peer.Equals(IPAddress.IPv6Loopback) ? peer.ToString() : null;
     }
     private static IPAddress[] Trusted(IConfiguration config)
     {
