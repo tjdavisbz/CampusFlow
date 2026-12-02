@@ -13,14 +13,34 @@ public sealed class RecoveryClientAddressTests
     [InlineData("169.254.129.1", "169.254.129.1")]
     [InlineData("::ffff:169.254.129.1", "169.254.129.1")]
     [InlineData("203.0.113.25", null)]
-    [InlineData("127.0.0.1", null)]
-    [InlineData("::1", null)]
-    public void Readiness_observation_only_returns_the_actual_internal_link_local_peer(string peer, string? expected)
+    [InlineData("127.0.0.1", "127.0.0.1")]
+    [InlineData("::1", "::1")]
+    [InlineData("10.4.2.1", "10.4.2.1")]
+    [InlineData("172.16.0.1", "172.16.0.1")]
+    [InlineData("192.168.0.1", "192.168.0.1")]
+    [InlineData("172.32.0.1", null)]
+    public void Readiness_observation_only_returns_the_actual_private_peer(string peer, string? expected)
     {
         var context = new DefaultHttpContext(); context.Connection.RemoteIpAddress = IPAddress.Parse(peer);
         context.Request.Headers["X-Forwarded-For"] = "169.254.130.1";
         Assert.Equal(expected, RecoveryClientAddress.LinkLocalPeer(context));
     }
+    [Fact]
+    public async System.Threading.Tasks.Task Native_socket_peer_is_used_instead_of_a_rewritten_http_address()
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var client = new System.Net.Sockets.TcpClient();
+        var pending = listener.AcceptSocketAsync();
+        await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
+        using var socket = await pending;
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.25");
+        context.Features.Set<Microsoft.AspNetCore.Connections.Features.IConnectionSocketFeature>(new NativeSocket(socket));
+        Assert.Equal("127.0.0.1", RecoveryClientAddress.LinkLocalPeer(context));
+    }
+    private sealed class NativeSocket(System.Net.Sockets.Socket socket) : Microsoft.AspNetCore.Connections.Features.IConnectionSocketFeature
+    { public System.Net.Sockets.Socket Socket { get; } = socket; }
     [Theory]
     [InlineData("MicrosoftWriteback", true)]
     [InlineData("MicrosoftPasswordProfile", true)]
