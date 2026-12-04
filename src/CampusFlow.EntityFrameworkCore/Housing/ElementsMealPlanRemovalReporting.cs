@@ -36,9 +36,9 @@ public sealed partial class ElementsMealPlanRemovalGateway
         {
             var isBase = row.Document == baseDocument && row.Debit == target.Amount && target.Amount >= 0 &&
                 row.ArType == 0 && row.Reference == "" && row.Description == "Meal Plan" && row.BatchComment == "Meal Plan Charges" &&
-                (row.SourceModule == 15 || row.SourceModule == 2 && row.Batch == tax.SharedBatchId && tax.SharedBatchId > 0);
+                (row.SourceModule == 15 || row.SourceModule == 2 && tax.SharedBatchId > 0);
             var taxBatch = row.SourceModule == 2 && (
-                tax.SharedBatchId > 0 && row.Batch == tax.SharedBatchId && row.BatchComment == "Meal Plan Charges" ||
+                tax.SharedBatchId > 0 && row.BatchComment == "Meal Plan Charges" ||
                 (row.Batch == tax.LegacyBatchId || tax.SharedBatchId == 0 && row.Batch == tax.BatchId) && row.BatchComment == MealPlanTaxEnvironment.BatchComment);
             var isTax = row.Document == tax.DocumentId && taxBatch && row.ArType == tax.ArTypeId &&
                 row.Reference == $"CFMT-{target.TermId}-{target.StudentUid}-{target.AssignmentId}" &&

@@ -109,9 +109,15 @@ public sealed class ElementsSharedMealPlanBatchProvider : IElementsSharedMealPla
         }
         try
         {
-            var resolved = SharedBillingBatchRules.Resolve(configured, Comment, rows, requireOpen: false);
-            return rows.Any(x => x.Id == resolved && x.Comment == Comment && x.Status == "Open" && x.SourceModule == 2 && x.TermBased)
-                ? resolved : null;
+            // Old preferred headers can be deleted after distribution. Reuse an
+            // existing visible cashier header before ever creating another one.
+            // A stable choice converges concurrent requests on one shared batch,
+            // even when earlier versions or staff left several open headers.
+            var existing = rows.Where(x => x.Comment == Comment && x.Status == "Open" && x.SourceModule == 2 && x.TermBased)
+                .OrderBy(x => x.Id).FirstOrDefault();
+            if (existing is not null) return existing.Id;
+            SharedBillingBatchRules.Resolve(configured, Comment, rows, requireOpen: false);
+            return null;
         }
         catch (InvalidOperationException error) { throw new MealPlanBillingSetupException(error.Message); }
     }

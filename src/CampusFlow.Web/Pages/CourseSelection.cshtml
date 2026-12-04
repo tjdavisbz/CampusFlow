@@ -119,6 +119,8 @@
                         <article class="selected-course">
                             <div><strong>@course.CourseCode-@course.Section</strong><h3>@course.CourseName</h3></div>
                             <div class="course-meta"><span>@course.Credits.ToString("0.##") credits</span><span>@course.DisplayStatus</span>@if (course.NeedsReview) { <span class="review-badge">Scheduler review</span> }
+                                @foreach (var meeting in course.Meetings)
+                                { <span>@meeting.DisplayText</span> }
                                 @if (course.CanRemove)
                                 {
                                     <form method="post" asp-page-handler="Remove" class="remove-course-form" data-course-name="@course.CourseName" data-course-code="@($"{course.CourseCode}-{course.Section}")">

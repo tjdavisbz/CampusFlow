@@ -30,6 +30,7 @@ public sealed class PasswordResetModel(IAccountRecoveryWorkflow workflow, IConfi
     public RecoveryStep Step { get; private set; } = RecoveryStep.Identity;
     public string? Question { get; private set; }
     public string? Feedback { get; private set; }
+    public string? Username { get; private set; }
     public string ScriptNonce { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
 
     public Task<IActionResult> OnGetAsync() => ExecuteAsync(() =>
@@ -130,6 +131,7 @@ public sealed class PasswordResetModel(IAccountRecoveryWorkflow workflow, IConfi
     private void Apply(AccountRecoveryResult result)
     {
         Step = Enum.IsDefined(result.Step) ? result.Step : RecoveryStep.Unavailable;
+        Username = Step == RecoveryStep.Complete ? result.UserPrincipalName : null;
         Question = Step == RecoveryStep.Question ? result.Question : null;
         if (Step is RecoveryStep.Question or RecoveryStep.Password)
         {
@@ -157,6 +159,8 @@ public sealed class PasswordResetModel(IAccountRecoveryWorkflow workflow, IConfi
             RecoveryNotice.Expired => "Your verification has expired. Enter your details again to continue.",
             _ => null
         };
+        if (Feedback?.Contains("Nelson IT", StringComparison.Ordinal) == true)
+            Feedback += " Email ithelpdesk@nelson.edu or call (972) 825-4751.";
     }
 
     private bool TryIdentity(out AccountRecoveryIdentity? identity)

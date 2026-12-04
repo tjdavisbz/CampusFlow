@@ -43,6 +43,12 @@ public sealed class AccountRecoveryPageTests
         foreach (var property in typeof(PasswordResetModel.RecoveryInput).GetProperties())
         { Assert.Equal("", property.GetValue(page.Input)); if (old is not null) Assert.Equal("", property.GetValue(old)); }
     }
+    [Theory] [InlineData(RecoveryStep.Complete,true)] [InlineData(RecoveryStep.Unknown,false)] [InlineData(RecoveryStep.Question,false)]
+    public async Task Username_is_not_exposed_until_a_confirmed_completed_reset(RecoveryStep step,bool visible)
+    {
+        var fake=new FakeWorkflow{Next=new(){Step=step,UserPrincipalName="synthetic@my.nelson.edu",Ticket=OpaqueTicket,Question="Synthetic?"}};
+        var page=Page(fake);await page.OnGetAsync();Assert.Equal(visible?"synthetic@my.nelson.edu":null,page.Username);
+    }
     [Fact] public void Public_endpoint_explicitly_requires_https_csrf_and_suppresses_sensitive_auditing()
     {
         var type = typeof(PasswordResetModel);
@@ -233,6 +239,8 @@ public sealed class AccountRecoveryRenderedPageTests : CampusFlowWebTestBase
         var response = await Client.GetAsync("/Account/PasswordReset?Input.Password="+Secret+"&Input.FirstName="+Secret);
         Assert.Equal(HttpStatusCode.OK,response.StatusCode);var html=await response.Content.ReadAsStringAsync();
         Assert.DoesNotContain(Secret,html);Assert.DoesNotContain(CookieTicket,html);Assert.DoesNotContain("__Host-CFRecovery",html);
+        if(step==RecoveryStep.Complete) Assert.Contains("synthetic-student@my.nelson.edu",html);
+        else Assert.DoesNotContain("synthetic-student@my.nelson.edu",html);
         var doc=new HtmlDocument();doc.LoadHtml(html);var forms=doc.DocumentNode.SelectNodes("//form");
         Assert.DoesNotContain("Microsoft", HtmlEntity.DeEntitize(doc.DocumentNode.InnerText), StringComparison.OrdinalIgnoreCase);
         var style = Assert.Single(doc.DocumentNode.SelectNodes("//link[@rel='stylesheet']")!);
@@ -253,6 +261,7 @@ public sealed class AccountRecoveryRenderedPageTests : CampusFlowWebTestBase
         {
             Assert.Equal("password", doc.DocumentNode.SelectSingleNode("//input[@name='Input.Ssn']")!.GetAttributeValue("type", ""));
             Assert.Single(doc.DocumentNode.SelectNodes("//input[@type='password']")!);
+            Assert.NotNull(doc.DocumentNode.SelectSingleNode("//button[@type='button'][@aria-controls='recovery-ssn'][@aria-pressed='false']"));
             var script = Assert.Single(doc.DocumentNode.SelectNodes("//script")!);
             var nonce = HtmlEntity.DeEntitize(script.GetAttributeValue("nonce", ""));
             Assert.NotEmpty(nonce);
@@ -289,7 +298,7 @@ public sealed class AccountRecoveryRenderedPageTests : CampusFlowWebTestBase
     private sealed class RenderWorkflow(IHttpContextAccessor contexts):IAccountRecoveryWorkflow
     {
         public bool IsAvailable=>true;
-        private AccountRecoveryResult Result()=>new(){Step=Enum.Parse<RecoveryStep>(contexts.HttpContext!.Request.Headers["X-CF028-Test-Step"].ToString()),Ticket=CookieTicket,Question="Which city were you born in?",Message=Secret,Notice=RecoveryNotice.None};
+        private AccountRecoveryResult Result()=>new(){Step=Enum.Parse<RecoveryStep>(contexts.HttpContext!.Request.Headers["X-CF028-Test-Step"].ToString()),Ticket=CookieTicket,Question="Which city were you born in?",Message=Secret,Notice=RecoveryNotice.None,UserPrincipalName="synthetic-student@my.nelson.edu"};
         public Task<AccountRecoveryResult> ResumeAsync(string? ticket,string address,CancellationToken ct=default)=>Task.FromResult(Result());
         public Task<AccountRecoveryResult> StartAsync(AccountRecoveryIdentity identity,string address,CancellationToken ct=default)=>Task.FromResult(Result());
         public Task<AccountRecoveryResult> AnswerAsync(string? ticket,string answer,string address,CancellationToken ct=default)=>Task.FromResult(Result());

@@ -29,6 +29,7 @@ public sealed record StudentCourseScheduleItem(
     string? FinalLetterGrade)
 {
     public bool IsApprovedByScheduler { get; init; }
-    public string DisplayRegistrationStatus => IsApprovedByScheduler && string.Equals(RegistrationStatus, "Unofficial", System.StringComparison.OrdinalIgnoreCase) ? "Approved" : RegistrationStatus;
+    public bool IsEnteredInElements { get; init; }
+    public string DisplayRegistrationStatus => (IsApprovedByScheduler || IsEnteredInElements) && string.Equals(RegistrationStatus, "Unofficial", System.StringComparison.OrdinalIgnoreCase) ? "Approved" : RegistrationStatus;
     public IReadOnlyList<CourseMeeting> Meetings { get; init; } = [];
 }

@@ -61,14 +61,16 @@ public class MealPlanRemovalRulesTests
         Assert.Throws<InvalidOperationException>(()=>ElementsMealPlanRemovalGateway.Classify(target,165,Tax,[SalesTax() with{Debit=0}]));
         Assert.Throws<InvalidOperationException>(()=>ElementsMealPlanRemovalGateway.Classify(target,165,Tax,[Base() with{Debit=0},Base() with{Id=3,Debit=0}]));
     }
-    [Fact]public void Shared_meal_batch_and_legacy_tax_remain_reviewable_without_accepting_other_cashier_batches()
+    [Fact]public void Shared_meal_charge_identity_survives_a_change_of_canonical_header_without_accepting_other_batch_comments()
     {
         var destination=new MealPlanTaxDestination(300,261,8047,300,200);
         var meal=Base() with{Batch=300,SourceModule=2};
         var tax=SalesTax() with{Batch=300,BatchComment="Meal Plan Charges"};
         Assert.Equal(2,ElementsMealPlanRemovalGateway.Classify(Target,165,destination,[meal,tax]).Count);
         Assert.Equal(2,ElementsMealPlanRemovalGateway.Classify(Target,165,destination,[Base(),SalesTax()]).Count);
-        Assert.Throws<InvalidOperationException>(()=>ElementsMealPlanRemovalGateway.Classify(Target,165,destination,[meal with{Batch=301}]));
-        Assert.Throws<InvalidOperationException>(()=>ElementsMealPlanRemovalGateway.Classify(Target,165,destination,[tax with{Batch=301}]));
+        Assert.Single(ElementsMealPlanRemovalGateway.Classify(Target,165,destination,[meal with{Batch=301}]));
+        Assert.Throws<InvalidOperationException>(()=>ElementsMealPlanRemovalGateway.Classify(Target,165,destination,[meal with{Batch=301,BatchComment="Other charges"}]));
+        Assert.Single(ElementsMealPlanRemovalGateway.Classify(Target,165,destination,[tax with{Batch=301}]));
+        Assert.Throws<InvalidOperationException>(()=>ElementsMealPlanRemovalGateway.Classify(Target,165,destination,[tax with{Batch=301,BatchComment="Other charges"}]));
     }
 }

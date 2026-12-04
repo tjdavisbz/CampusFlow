@@ -140,10 +140,10 @@ public class SharedMealPlanBatchCreationTests
         var f = new Fixture(); f.Rows[300] = Batch(300) with { Comment = "Other charges" };
         await Assert.ThrowsAsync<MealPlanBillingSetupException>(() => f.Service().EnsureAsync()); Assert.Empty(f.Posts);
     }
-    [Fact] public async Task Multiple_open_replacements_are_not_given_an_additional_header()
+    [Fact] public async Task Multiple_open_replacements_reuse_the_same_oldest_header_without_creating_more()
     {
         var f = new Fixture(); f.Rows[301] = Batch(301); f.Rows[302] = Batch(302);
-        await Assert.ThrowsAsync<MealPlanBillingSetupException>(() => f.Service().EnsureAsync()); Assert.Empty(f.Posts);
+        Assert.Equal(301,await f.Service().EnsureAsync());Assert.Equal(301,await f.Service().FindExistingAsync()); Assert.Empty(f.Posts);
     }
     [Theory] [InlineData("MealPlanTax:EnableProductionWrites", "true")]
     [InlineData("MealPlanTax:EnableNonProductionWrites", "false")]

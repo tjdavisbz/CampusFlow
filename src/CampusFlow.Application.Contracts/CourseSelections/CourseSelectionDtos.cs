@@ -36,7 +36,9 @@ public sealed class CourseSelectionRegistrationDto
     public decimal Credits { get; set; }
     public string Status { get; set; } = null!;
     public bool IsApprovedByScheduler { get; set; }
-    public string DisplayStatus => IsApprovedByScheduler && string.Equals(Status, "Unofficial", System.StringComparison.OrdinalIgnoreCase) ? "Approved" : Status;
+    public bool IsEnteredInElements { get; set; }
+    public IReadOnlyList<CourseMeeting> Meetings { get; set; } = [];
+    public string DisplayStatus => (IsApprovedByScheduler || IsEnteredInElements) && string.Equals(Status, "Unofficial", System.StringComparison.OrdinalIgnoreCase) ? "Approved" : Status;
     public bool NeedsReview { get; set; }
     public bool CanRemove { get; set; }
 }

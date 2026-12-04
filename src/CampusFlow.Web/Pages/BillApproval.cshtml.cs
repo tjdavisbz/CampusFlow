@@ -345,7 +345,8 @@ public class BillApprovalModel : CampusFlowPageModel
                         var existingFee = await LazyServiceProvider.LazyGetRequiredService<IPaymentPlanFeeService>()
                             .ExistingAmountAsync(int.Parse(profile.ExternalStudentId), int.Parse(ExternalTermId), policy.EnrollmentFee, HttpContext.RequestAborted);
                         PaymentPlan = StudentPaymentPlanCalculator.Calculate(AccountBalance, PendingAidTotal, TermName, context,
-                            policy with { EnrollmentFee = policy.EnrollmentFee - existingFee }) with { PaymentPlanFee = policy.EnrollmentFee };
+                            policy with { EnrollmentFee = policy.EnrollmentFee - existingFee },
+                            decimal.Max(0, Charges.Where(x => !x.IsVoided && x.ExternalTermId == ExternalTermId).Sum(x => x.PaymentCreditAmount))) with { PaymentPlanFee = policy.EnrollmentFee };
                     }
                 }
             }

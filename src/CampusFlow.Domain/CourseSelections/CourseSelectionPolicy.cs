@@ -59,7 +59,9 @@ public class CourseSelectionPolicy : FullAuditedAggregateRoot<Guid>, IMultiTenan
         if (!rules.IsOpen(at) || !rules.AllowsSection(context.AttendanceType, offering.Section)) return false;
         if (!string.Equals(context.ExternalTermId, offering.ExternalTermId, StringComparison.Ordinal))
             return false;
-        if (EnforceSectionCapacity && offering.SeatsRemaining <= 0)
+        // Capacity is mandatory for student selection, including legacy policies
+        // published before the capacity option was enabled.
+        if (offering.SeatsRemaining <= 0)
             return false;
 
         var courseAttendanceType = ResolveCourseAttendanceType(context.TermName, context.AttendanceType);

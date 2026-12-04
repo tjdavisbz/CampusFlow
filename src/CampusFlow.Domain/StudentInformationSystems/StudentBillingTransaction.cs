@@ -14,4 +14,8 @@ public sealed record StudentBillingTransaction(
     decimal Credit,
     decimal BalanceChange,
     bool IsPending,
-    bool IsVoided);
+    bool IsVoided)
+{
+    // Only identified payment documents qualify; financial aid and card fees do not.
+    public decimal PaymentCreditAmount { get; init; }
+}
