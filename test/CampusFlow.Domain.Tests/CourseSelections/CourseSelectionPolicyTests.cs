@@ -28,13 +28,13 @@ public class CourseSelectionPolicyTests
     }
 
     [Fact]
-    public void Full_section_can_be_shown_when_capacity_is_not_enforced()
+    public void Full_section_is_blocked_even_for_a_legacy_policy_without_capacity_enforcement()
     {
         var policy = CreatePolicy(false);
         var context = CreateContext();
         var offering = CreateOffering(maximum: 20, current: 20);
 
-        policy.CanSelect(context, offering).ShouldBeTrue();
+        policy.CanSelect(context, offering).ShouldBeFalse();
     }
 
     [Fact]

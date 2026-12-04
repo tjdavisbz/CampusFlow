@@ -1,0 +1,31 @@
+@page "/Account/Portal"
+@model CampusFlow.Web.Pages.Account.PortalModel
+@{ Layout = null; }
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Nelson Portal | Nelson University</title>
+    <link rel="stylesheet" href="~/css/account-recovery.css" asp-append-version="true" />
+</head>
+<body>
+    <main class="recovery-shell portal-welcome">
+        <header class="recovery-brand">
+            <img src="~/images/tenants/nelson/logo-stacked.png" alt="Nelson University" width="248" height="54" />
+        </header>
+        <section class="recovery-card" aria-labelledby="portal-title">
+            <h1 id="portal-title">Nelson Portal</h1>
+            <p class="recovery-intro">Welcome, students, faculty and staff.</p>
+            <a class="portal-signin" href="@Model.SignInUrl">Login Here</a>
+            <nav class="portal-account-links" aria-label="Account help">
+                <a href="/Account/PasswordReset">Activate New Account</a>
+                <a href="/Account/PasswordReset">Forgot Username/Password?</a>
+            </nav>
+            <footer class="recovery-footer">
+                <p>Need help? Contact Nelson IT at <a href="mailto:ithelpdesk@nelson.edu">ithelpdesk@nelson.edu</a> or <a href="tel:+19728254751">(972) 825-4751</a>.</p>
+            </footer>
+        </section>
+    </main>
+</body>
+</html>

@@ -31,6 +31,7 @@ public class CourseSelectionAppService : CampusFlowAppService, ICourseSelectionA
     private readonly IUnitOfWorkManager _unitOfWorkManager;
     private readonly ILogger<CourseSelectionAppService> _logger;
     private readonly IBillApprovalCompletionLookup _completion;
+    private readonly ICourseSectionCapacityLock? _capacityLock;
 
     private readonly IReadOnlyCollection<IStudentPrimaryProgramLookup> _programLookups;
 
@@ -47,7 +48,8 @@ public class CourseSelectionAppService : CampusFlowAppService, ICourseSelectionA
         IStudentInformationSystemCourseRegistrationService registration,
         IEnumerable<IStudentInformationSystemDegreeAuditLookup> degreeAuditLookups,
         IUnitOfWorkManager unitOfWorkManager,
-        ILogger<CourseSelectionAppService> logger, IBillApprovalCompletionLookup completion, IEnumerable<IStudentPrimaryProgramLookup>? programLookups = null)
+        ILogger<CourseSelectionAppService> logger, IBillApprovalCompletionLookup completion,
+        IEnumerable<IStudentPrimaryProgramLookup>? programLookups = null, ICourseSectionCapacityLock? capacityLock = null)
     {
         _profiles = profiles;
         _currentStudentView = currentStudentView;
@@ -63,6 +65,7 @@ public class CourseSelectionAppService : CampusFlowAppService, ICourseSelectionA
         _unitOfWorkManager = unitOfWorkManager;
         _logger = logger;
         _completion = completion;
+        _capacityLock = capacityLock;
         _programLookups = programLookups?.ToArray() ?? [];
     }
 
@@ -133,6 +136,8 @@ public class CourseSelectionAppService : CampusFlowAppService, ICourseSelectionA
                 Credits = x.Credits,
                 Status = x.RegistrationStatus,
                 IsApprovedByScheduler = reviews.Any(r => r.ExternalCourseRegistrationId == x.ExternalRegistrationId && r.Status == CourseReviewStatus.Approved),
+                IsEnteredInElements = !reviews.Any(r => r.ExternalCourseRegistrationId == x.ExternalRegistrationId),
+                Meetings = x.Meetings,
                 CanRemove = !locked && string.Equals(x.RegistrationStatus, "Unofficial", StringComparison.OrdinalIgnoreCase) &&
                     reviews.Any(r => r.ExternalCourseRegistrationId == x.ExternalRegistrationId &&
                                      r.CanStudentRemove),
@@ -338,6 +343,11 @@ public class CourseSelectionAppService : CampusFlowAppService, ICourseSelectionA
         if (existing is not null)
             return MapResult(existing);
 
+        await using var capacityLease = _capacityLock is null ? null :
+            await _capacityLock.AcquireAsync(input.ExternalTermId,input.ExternalOfferingId);
+        // A request waiting for the last seat may have been completed by its first submission.
+        existing = await FindOperationAsync(input.IdempotencyKey);
+        if (existing is not null) return MapResult(existing);
         var context = await _lookup.GetContextAsync(profile.ExternalStudentId, input.ExternalTermId)
             ?? throw new UserFriendlyException("You are not eligible to select courses for that term.");
         var offering = (await _lookup.GetAvailableOfferingsAsync(input.ExternalTermId))
@@ -346,6 +356,8 @@ public class CourseSelectionAppService : CampusFlowAppService, ICourseSelectionA
         var registrations = await _lookup.GetRegistrationsAsync(profile.ExternalStudentId, input.ExternalTermId);
         var sectionMappings = await GetSectionMappingsAsync();
 
+        if (offering.SeatsRemaining <= 0)
+            throw new UserFriendlyException("This course is currently full. Please choose another section.");
         if (!CanSelect(policy, context, offering, sectionMappings))
             throw new UserFriendlyException("That course is not available for your attendance type.");
         if (registrations.Any(x => x.ExternalOfferingId == input.ExternalOfferingId))

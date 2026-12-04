@@ -212,8 +212,12 @@ public sealed class ThesisElementsCourseSelectionLookup : IStudentInformationSys
                 academic.Credits,
                 academic.RegistrationStatus,
                 academic.EffectiveAddDate,
-                academic.EffectiveWithdrawDate
+                academic.EffectiveWithdrawDate,
+                schedule.OfferDays,
+                schedule.OfferTimeFrom,
+                schedule.OfferTimeTo
             FROM [dbo].[SRAcademic] academic
+            LEFT JOIN dbo.SROfferSchedule schedule ON schedule.SROfferID=academic.SROfferID
             WHERE academic.StudentUID = @StudentUID
               AND academic.TermCalendarID = @TermCalendarID
               AND academic.SROfferID <> 0
@@ -239,9 +243,15 @@ public sealed class ThesisElementsCourseSelectionLookup : IStudentInformationSys
                 Convert.ToDecimal(reader.GetValue(8)),
                 reader.GetString(9).Trim(),
                 reader.IsDBNull(10) ? null : reader.GetDateTime(10),
-                reader.IsDBNull(11) ? null : reader.GetDateTime(11)));
+                reader.IsDBNull(11) ? null : reader.GetDateTime(11))
+            {
+                Meetings = CourseMeeting.Resolve(null, reader.IsDBNull(12) ? null : reader.GetString(12),
+                    reader.IsDBNull(13) ? null : reader.GetDateTime(13).TimeOfDay,
+                    reader.IsDBNull(14) ? null : reader.GetDateTime(14).TimeOfDay)
+            });
         }
-        return registrations;
+        return registrations.GroupBy(x => x.ExternalRegistrationId).Select(group => group.First() with
+        { Meetings = group.SelectMany(x => x.Meetings).Distinct().ToArray() }).ToArray();
     }
 
     public async Task<IReadOnlySet<string>> GetActiveRegistrationIdsAsync(

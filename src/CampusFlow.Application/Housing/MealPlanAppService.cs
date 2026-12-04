@@ -108,6 +108,22 @@ public class MealPlanAppService : CampusFlowAppService, IMealPlanAppService
         result.SelectedMealPlanId = selection?.ExternalMealPlanId;
         result.SelectedMealPlanName = selection?.MealPlanName;
         result.SyncedToStudentInformationSystem = selection?.SyncedToStudentInformationSystem;
+        // Staff assignments live in Elements and need not have a student-submitted
+        // CampusFlow choice. This includes a real zero-dollar No Plan assignment.
+        if (selection is null && profile.Provider == StudentInformationSystemProvider.ThesisElements)
+        {
+            var assigned = (await _assignments.GetAssignmentsAsync(profile.ExternalStudentId))
+                .Where(x => x.TermCalendarId == termId).ToArray();
+            if (assigned.Length == 1)
+            {
+                result.SelectedHousingChoice = eligibility.AssignedChoice;
+                result.SelectedMealPlanId = assigned[0].MealPlanId;
+                result.SelectedMealPlanName = assigned[0].Name;
+                result.SyncedToStudentInformationSystem = true;
+            }
+            else if (assigned.Length > 1)
+                throw new UserFriendlyException("More than one meal plan is assigned for this term. Contact Student Billing to review the assignments.");
+        }
 
         foreach (var choice in Enum.GetValues<HousingChoice>())
         {

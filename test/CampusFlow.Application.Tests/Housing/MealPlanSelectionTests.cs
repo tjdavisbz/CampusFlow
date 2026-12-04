@@ -83,6 +83,19 @@ public class MealPlanSelectionTests
         _service.LazyServiceProvider = lazy;
     }
 
+    [Theory]
+    [InlineData("No Plan",0)] [InlineData("12 Meal Plan",2475)]
+    public async Task Staff_assignment_is_shown_as_complete_without_creating_a_local_student_choice(string name,int amount)
+    {
+        Eligibility("Residential Undergraduate","Commuter");
+        _assignments.GetAssignmentsAsync("10",Arg.Any<CancellationToken>()).Returns(new StudentMealPlanAssignment[]{new(321,8,270,name,amount)});
+        var view=await _service.GetAsync("270");
+        Assert.Equal(HousingChoice.Commuter,view.SelectedHousingChoice);Assert.Equal(name,view.SelectedMealPlanName);
+        Assert.Equal(8,view.SelectedMealPlanId);Assert.True(view.SyncedToStudentInformationSystem);
+        await _selections.DidNotReceiveWithAnyArgs().InsertAsync(default!,default,default);
+        await _sis.DidNotReceiveWithAnyArgs().AssignAsync(default!,default,default);
+    }
+
     [Fact]
     public async Task Missing_billing_setup_does_not_store_a_dead_end_pending_selection_or_assign_a_plan()
     {

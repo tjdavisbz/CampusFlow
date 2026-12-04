@@ -467,6 +467,7 @@ public class CampusFlowWebModule : AbpModule
         app.UseAbpSecurityHeaders();
         app.UseAuthentication();
         app.UseAbpOpenIddictValidation();
+        app.UseMiddleware<PortalWelcomeMiddleware>();
 
         app.UseMiddleware<DevelopmentPortalContextMiddleware>();
 

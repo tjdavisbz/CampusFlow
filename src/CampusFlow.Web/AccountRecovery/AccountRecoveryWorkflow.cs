@@ -155,7 +155,7 @@ public sealed class AccountRecoveryWorkflow(IConfiguration config, IAccountRecov
                 return fresh?.State == "Verified" ? Result(RecoveryStep.Password, RecoveryNotice.PasswordPolicy, ticket)
                     : Result(RecoveryStep.Unavailable);
             }
-            return outcome switch { RecoveryPasswordWriteResult.Accepted=>Result(RecoveryStep.Complete),
+            return outcome switch { RecoveryPasswordWriteResult.Accepted=>new AccountRecoveryResult { Step=RecoveryStep.Complete, UserPrincipalName=person.UserPrincipalName },
                 RecoveryPasswordWriteResult.Unknown=>Result(RecoveryStep.Unknown),_=>Result(RecoveryStep.Unavailable) };
         });
 }

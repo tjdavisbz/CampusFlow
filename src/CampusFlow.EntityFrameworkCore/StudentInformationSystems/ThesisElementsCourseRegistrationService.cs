@@ -62,6 +62,15 @@ public sealed class ThesisElementsCourseRegistrationService : IStudentInformatio
             return existingId.ToString();
         }
 
+        // Recheck immediately before changing the registration session. The page
+        // snapshot and an older cached course list cannot authorize the last seat.
+        var capacity = (await _lookup.GetAvailableOfferingsAsync(externalTermId,cancellationToken))
+            .SingleOrDefault(x => x.ExternalOfferingId == externalOfferingId);
+        if (capacity is null || capacity.SeatsRemaining <= 0)
+        {
+            await CancelRegistrationSessionAsync(studentUid,termId,token,cancellationToken);
+            throw new CourseRegistrationValidationException("This course is currently full. Please choose another section.");
+        }
         var newCourse = BuildNewRegistration(state.Offering, state.RegisteredCourses, studentUid, termId);
         state.RegisteredCourses.Add(newCourse);
         var totalCredits = state.RegisteredCourses.Sum(x => ReadDecimal(x?["credits"]));

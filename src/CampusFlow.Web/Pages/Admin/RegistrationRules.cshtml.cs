@@ -115,7 +115,7 @@ public class RegistrationRulesModel : CampusFlowPageModel
         {
             var existing = await _configurations.GetAsync(Input.Id.Value);
             existing.Update(Input.RegistrationOpensAt, Input.RegistrationClosesAt, Input.IsEnabled,
-                Input.RequireAdvisorReview, Input.EnforceSectionCapacity, mappingsJson);
+                Input.RequireAdvisorReview, true, mappingsJson);
             existing.ConfigureSectionVisibility(sectionRules);
             existing.ConfigureStudentAccess(studentIds);
             existing.ConfigureGroupWindows(Input.AllowAllStudentsDuringWindow,
@@ -128,7 +128,7 @@ public class RegistrationRulesModel : CampusFlowPageModel
             var configuration = new RegistrationTermConfiguration(_guidGenerator.Create(),
                 CurrentTenant.Id, selected.ExternalTermId, selected.TermCode, selected.DisplayName,
                 Input.RegistrationOpensAt, Input.RegistrationClosesAt, Input.IsEnabled,
-                Input.RequireAdvisorReview, Input.EnforceSectionCapacity, mappingsJson);
+                Input.RequireAdvisorReview, true, mappingsJson);
             configuration.ConfigureSectionVisibility(sectionRules);
             configuration.ConfigureStudentAccess(studentIds);
             configuration.ConfigureGroupWindows(Input.AllowAllStudentsDuringWindow,

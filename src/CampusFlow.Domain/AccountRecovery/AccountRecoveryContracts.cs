@@ -30,6 +30,8 @@ public sealed class AccountRecoveryResult
     public string? Ticket { get; init; }
     public string? Question { get; init; }
     public string? Message { get; init; }
+    // Returned only after a confirmed password update, never during identity lookup.
+    public string? UserPrincipalName { get; init; }
     public RecoveryNotice Notice { get; init; }
     public override string ToString() => $"Account recovery result: {Step} [ticket redacted]";
 }

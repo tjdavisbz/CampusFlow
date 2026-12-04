@@ -15,4 +15,7 @@ public sealed record CourseSelectionRegistration(
     decimal Credits,
     string RegistrationStatus,
     DateTime? EffectiveAddDate,
-    DateTime? EffectiveWithdrawDate);
+    DateTime? EffectiveWithdrawDate)
+{
+    public System.Collections.Generic.IReadOnlyList<CourseMeeting> Meetings { get; init; } = [];
+}

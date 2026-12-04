@@ -48,6 +48,13 @@ public sealed class AccountRecoveryWorkflowTests
     [Theory] [InlineData(false,true)] [InlineData(true,false)]
     public async Task Disabled_or_wrong_university_never_reaches_identity_or_directory(bool enabled,bool scope)
     {var f=new Fixture(enabled,scope);Assert.Equal(RecoveryStep.Unavailable,(await f.Flow.StartAsync(Identity(),"192.0.2.1")).Step);await f.IdentitySource.DidNotReceive().VerifyIdentityAsync(Arg.Any<AccountRecoveryIdentity>(),Arg.Any<CancellationToken>());Assert.Empty(f.Store.Rows);}
+    [Fact] public async Task Username_is_returned_only_after_a_confirmed_update()
+    {
+        var f=new Fixture();var ticket=await f.Verified();
+        Assert.Null((await f.Flow.ResumeAsync(ticket,"192.0.2.1")).UserPrincipalName);
+        var result=await f.Flow.ResetAsync(ticket,"Synthetic-password-42!","Synthetic-password-42!","192.0.2.1");
+        Assert.Equal(RecoveryStep.Complete,result.Step);Assert.Equal(f.Person.UserPrincipalName,result.UserPrincipalName);
+    }
     [Fact]public async Task Missing_identity_is_generic_and_never_reaches_Graph()
     {var f=new Fixture();f.IdentitySource.VerifyIdentityAsync(Arg.Any<AccountRecoveryIdentity>(),Arg.Any<CancellationToken>()).Returns((RecoveryPerson?)null);var r=await f.Flow.StartAsync(Identity(),"192.0.2.1");Assert.Equal(RecoveryNotice.NotVerified,r.Notice);await f.Directory.DidNotReceive().FindAsync(Arg.Any<string>(),Arg.Any<CancellationToken>());}
     [Theory] [InlineData(false,false)] [InlineData(true,false)]

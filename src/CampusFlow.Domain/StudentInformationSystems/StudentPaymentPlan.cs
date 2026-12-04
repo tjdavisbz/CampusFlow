@@ -13,6 +13,7 @@ public sealed record StudentPaymentPlan(
     IReadOnlyList<StudentPaymentInstallment> Installments)
 {
     public decimal PaymentPlanFee { get; init; }
+    public decimal PaymentsAlreadyMade { get; init; }
 }
 
 public sealed record StudentPaymentInstallment(int Number, decimal Amount, string DueDescription);
@@ -40,21 +41,25 @@ public static class StudentPaymentPlanCalculator
         decimal anticipatedAid,
         string termName,
         StudentPaymentPlanContext context,
-        StudentPaymentPlanPolicy policy)
+        StudentPaymentPlanPolicy policy,
+        decimal paymentsAlreadyMade = 0m)
     {
         var balance = accountBalance + policy.EnrollmentFee;
         var remaining = balance - anticipatedAid;
         var dates = SelectDates(termName, policy);
         var paymentCount = dates.Count + 1;
-        var isPartTime = !string.Equals(context.FullTimeStatus, "Full Time", System.StringComparison.OrdinalIgnoreCase) ||
-                         string.Equals(context.AttendanceType, "Dual Credit", System.StringComparison.OrdinalIgnoreCase);
+        paymentsAlreadyMade = decimal.Max(0, paymentsAlreadyMade);
+        var isPartTime = !string.Equals(context.FullTimeStatus.Trim(), "Full Time", System.StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(context.AttendanceType.Trim(), "Dual Credit", System.StringComparison.OrdinalIgnoreCase);
         var minimum = isPartTime
-            ? decimal.Round(balance / policy.PartTimeBalanceDivisor, 2, System.MidpointRounding.AwayFromZero)
-            : policy.ResidentialAttendanceTypes.Contains(context.AttendanceType) && !context.IsCommuter
+            ? decimal.Round((balance + paymentsAlreadyMade) / policy.PartTimeBalanceDivisor, 2, System.MidpointRounding.AwayFromZero)
+            : policy.ResidentialAttendanceTypes.Any(x => string.Equals(x.Trim(), context.AttendanceType.Trim(), System.StringComparison.OrdinalIgnoreCase))
                 ? policy.ResidentialMinimumPayment
                 : policy.StandardMinimumPayment;
 
-        var first = anticipatedAid >= minimum ? 0m : minimum >= balance ? remaining : minimum - anticipatedAid;
+        // The account balance already includes payments. Credit them toward the
+        // initial requirement without subtracting them from the balance again.
+        var first = decimal.Min(decimal.Max(0, remaining), decimal.Max(0, minimum - anticipatedAid - paymentsAlreadyMade));
         first = decimal.Ceiling(first * 100m) / 100m;
         var runBalance = balance - anticipatedAid - first;
         var installments = new List<StudentPaymentInstallment>(paymentCount)
@@ -72,7 +77,7 @@ public static class StudentPaymentPlanCalculator
             installments.Add(new StudentPaymentInstallment(index + 2, amount, dates[index]));
         }
 
-        return new StudentPaymentPlan(balance, anticipatedAid, remaining, context.FullTimeStatus, context.AttendanceType, context.IsCommuter, installments) { PaymentPlanFee = policy.EnrollmentFee };
+        return new StudentPaymentPlan(balance, anticipatedAid, remaining, context.FullTimeStatus, context.AttendanceType, context.IsCommuter, installments) { PaymentPlanFee = policy.EnrollmentFee, PaymentsAlreadyMade = paymentsAlreadyMade };
     }
 
     private static IReadOnlyList<string> SelectDates(string termName, StudentPaymentPlanPolicy policy) =>

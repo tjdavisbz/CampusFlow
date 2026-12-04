@@ -53,7 +53,9 @@ public sealed class ThesisElementsBillingLookup : IStudentInformationSystemBilli
                 BB.ShowAmount,
                 TD.ReportFlag,
                 CASE WHEN BB.Voided = 'Yes' OR BB.Reversing = 'Yes'
-                    THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS TransVoided
+                    THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS TransVoided,
+                CASE WHEN (TD.TransDocID=@PaymentDoc OR LTRIM(RTRIM(TD.TransDoc)) IN ('PAYWEB','DOWNPAY'))
+                    THEN COALESCE(BB.Credits,0)-COALESCE(BB.Debits,0) ELSE 0 END AS PaymentCreditAmount
             FROM Billing BB
             LEFT JOIN Transdoc TD ON BB.TransDOCID = TD.TransDocID
             LEFT JOIN TermCalendar TC ON BB.TermCalendarID = TC.TermCalendarID
@@ -73,7 +75,9 @@ public sealed class ThesisElementsBillingLookup : IStudentInformationSystemBilli
                 BB.Credits,
                 BB.ShowAmount,
                 TD.ReportFlag,
-                CAST(0 AS bit) AS TransVoided
+                CAST(0 AS bit) AS TransVoided,
+                CASE WHEN (TD.TransDocID=@PaymentDoc OR LTRIM(RTRIM(TD.TransDoc)) IN ('PAYWEB','DOWNPAY'))
+                    THEN COALESCE(BB.Credits,0)-COALESCE(BB.Debits,0) ELSE 0 END AS PaymentCreditAmount
             FROM BillingBatch BB
             LEFT JOIN Transdoc TD ON BB.TransDOCID = TD.TransDocID
             LEFT JOIN TermCalendar TC ON BB.TermCalendarID = TC.TermCalendarID
@@ -87,6 +91,7 @@ public sealed class ThesisElementsBillingLookup : IStudentInformationSystemBilli
 
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.Add("@StudentUID", SqlDbType.Int).Value = studentUid;
+        command.Parameters.Add("@PaymentDoc", SqlDbType.Int).Value = _configuration.GetValue<int>("Payments:Payflow:ElementsPosting:TransactionDocumentId");
 
         var transactions = new List<StudentBillingTransaction>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -111,7 +116,7 @@ public sealed class ThesisElementsBillingLookup : IStudentInformationSystemBilli
                 reader.IsDBNull(8) ? 0m : reader.GetDecimal(8),
                 reader.IsDBNull(9) ? 0m : reader.GetDecimal(9),
                 isPending,
-                reader.GetBoolean(11)));
+                reader.GetBoolean(11)) { PaymentCreditAmount = reader.IsDBNull(12) ? 0m : reader.GetDecimal(12) });
         }
 
         return transactions;

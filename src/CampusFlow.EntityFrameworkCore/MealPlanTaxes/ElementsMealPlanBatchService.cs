@@ -25,7 +25,7 @@ public interface IElementsMealPlanBatchService
 
 // Moves the existing entry ID; never copies, creates, deletes or posts a charge.
 // A lost PUT response is safe to reconcile by rereading that same ID on the next review.
-public sealed class ElementsMealPlanBatchService : IElementsMealPlanBatchService,ITransientDependency
+public sealed partial class ElementsMealPlanBatchService : IElementsMealPlanBatchService,ITransientDependency
 {
     private static readonly HttpClient Shared=new(){Timeout=TimeSpan.FromSeconds(60)};
     private readonly IConfiguration _config;
@@ -63,7 +63,13 @@ public sealed class ElementsMealPlanBatchService : IElementsMealPlanBatchService
         }
         if(assigned is null || assigned.Count!=1 || assigned[0].Amount is not decimal amount || amount<0)
             throw new InvalidOperationException("The meal assignment must be confirmed before batching.");
-        if(amount==0)return;
+        if(amount==0)
+        {
+            if (assigned[0].Name.Trim().Equals("No Plan",StringComparison.OrdinalIgnoreCase) ||
+                assigned[0].Name.Trim().Equals("No Meal Plan",StringComparison.OrdinalIgnoreCase))
+                await RemoveZeroPlanEntriesAsync(studentUid,assigned[0],ct);
+            return;
+        }
         var row=assigned[0]; await EnsureAsync(new(studentUid,row.TermCalendarId,row.AssignmentId,row.MealPlanId,amount),ct);
     }
     public async Task EnsureAsync(MealPlanTaxTarget target,CancellationToken ct=default)

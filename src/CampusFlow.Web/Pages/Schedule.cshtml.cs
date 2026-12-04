@@ -90,9 +90,12 @@ public class ScheduleModel : CampusFlowPageModel
                 HttpContext.RequestAborted);
             if (_reviews is not null)
             {
-                var approved = (await _reviews.GetListAsync(x => x.StudentProfileId == profile.Id && x.Status == CourseReviewStatus.Approved))
+                var reviews = await _reviews.GetListAsync(x => x.StudentProfileId == profile.Id);
+                var approved = reviews.Where(x => x.Status == CourseReviewStatus.Approved)
                     .Select(x => (x.ExternalTermId, x.ExternalCourseRegistrationId)).ToHashSet();
-                courses = courses.Select(x => x with { IsApprovedByScheduler = approved.Contains((x.ExternalTermId, x.ExternalAcademicId)) }).ToArray();
+                var recorded = reviews.Select(x => (x.ExternalTermId, x.ExternalCourseRegistrationId)).ToHashSet();
+                courses = courses.Select(x => x with { IsApprovedByScheduler = approved.Contains((x.ExternalTermId, x.ExternalAcademicId)),
+                    IsEnteredInElements = !recorded.Contains((x.ExternalTermId, x.ExternalAcademicId)) }).ToArray();
             }
             var terms = courses
                 .GroupBy(x => new { x.TermCode, x.TermName, x.ExternalTermId })
