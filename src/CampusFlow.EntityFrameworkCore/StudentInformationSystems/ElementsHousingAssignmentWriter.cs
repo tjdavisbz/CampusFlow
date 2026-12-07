@@ -170,7 +170,7 @@ public sealed partial class ElementsHousingAssignmentWriter : IElementsHousingAs
     {
         var native = await GetAssignedRoomAsync(studentUid, periodId, cancellationToken);
         if (native is not null) return native;
-        var source = await _migratedHousing.ReadForPeriodAsync(periodId, cancellationToken);
+        var source = await _migratedHousing.ReadForStudentInPeriodAsync(periodId,studentUid,cancellationToken);
         source?.Validate();
         if (source?.RecoveredCommuters.SingleOrDefault(x => x.StudentUid == studentUid) is { } commuter)
             return (commuter.Building, commuter.Room);

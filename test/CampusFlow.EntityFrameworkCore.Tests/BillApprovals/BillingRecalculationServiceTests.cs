@@ -151,24 +151,23 @@ public class BillingRecalculationServiceTests
     }
 
     [Fact]
-    public async Task Another_active_job_cannot_be_adopted_or_overwritten()
+    public async Task Another_accounts_bulk_job_does_not_block_a_separate_student_refresh()
     {
         var handler = new Handler { Active = Job("Running", total: 20, completed: 0, succeeded: 0) };
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Service(handler).RecalculateAsync("10", "269", Guid.NewGuid()));
-        Assert.Equal(0, handler.Posts);
+        await Service(handler).RecalculateAsync("10", "269", Guid.NewGuid());
+        Assert.Equal(1, handler.Posts);
+        Assert.DoesNotContain(handler.Calls,x=>x.Path.EndsWith("jobs/active"));
     }
 
     [Fact]
-    public async Task Missing_active_job_data_cannot_be_treated_as_no_active_job()
+    public async Task Unrelated_active_job_metadata_is_not_required_to_start_and_confirm_our_own_job()
     {
         var handler = new Handler { Active = "{\"isSuccess\":true}" };
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Service(handler).RecalculateAsync("10", "269", Guid.NewGuid()));
-        Assert.Equal(0, handler.Posts);
+        await Service(handler).RecalculateAsync("10", "269", Guid.NewGuid());
+        Assert.Equal(1, handler.Posts);
     }
 
     [Theory]
-    [InlineData(409, true, false)]
-    [InlineData(400, false, false)]
     [InlineData(202, false, false)]
     [InlineData(202, true, true)]
     public async Task Unconfirmed_submissions_are_never_retried_or_adopted(int status, bool validId, bool loseResponse)
@@ -178,6 +177,17 @@ public class BillingRecalculationServiceTests
         await Assert.ThrowsAnyAsync<Exception>(() => service.RecalculateAsync("10", "269", Guid.NewGuid()));
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.RecalculateAsync("10", "269", Guid.NewGuid()));
         Assert.Equal(1, handler.Posts);
+    }
+
+    [Theory]
+    [InlineData(400)] [InlineData(401)] [InlineData(403)] [InlineData(409)] [InlineData(422)]
+    public async Task Explicitly_rejected_submissions_can_retry_without_a_permanent_unknown_state(int status)
+    {
+        var handler=new Handler{StartStatus=(HttpStatusCode)status};var service=Service(handler);
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>service.RecalculateAsync("10","269",Guid.NewGuid()));
+        handler.StartStatus=HttpStatusCode.Accepted;
+        await service.RecalculateAsync("10","269",Guid.NewGuid());
+        Assert.Equal(2,handler.Posts);
     }
 
     [Fact]

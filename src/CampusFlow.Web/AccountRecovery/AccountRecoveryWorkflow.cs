@@ -102,7 +102,7 @@ public sealed class AccountRecoveryWorkflow(IConfiguration config, IAccountRecov
             if (!question.SourceAvailable || question.SourceFingerprint is not { Length: 64 } || (!question.Id.HasValue && !question.MayContinueWithoutQuestion))
             { await requests.RejectAsync(row.Id,ct); return Result(RecoveryStep.Identity, RecoveryNotice.NotVerified); }
             var account = await directory.FindAsync(person.UserPrincipalName, ct);
-            if (!Allowed(account, person)) { await requests.RejectAsync(row.Id,ct); return Result(RecoveryStep.Unavailable); }
+            if (!Allowed(account, person)) { await requests.RejectAsync(row.Id,ct); return Result(RecoveryStep.Unavailable,RecoveryNotice.AccountNotReady); }
             var binding = await requests.BindAsync(row.Id, person, account!, question, Now, ct);
             if (binding != RecoveryBindResult.Bound)
                 return binding switch {

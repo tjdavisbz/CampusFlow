@@ -80,4 +80,6 @@ public interface IElementsMigratedHousingReader
 {
     Task<ResidentialHousingImport?> ReadForPeriodAsync(int periodId, CancellationToken cancellationToken = default);
     Task<ResidentialHousingImport?> ReadForTermAsync(int termCalendarId, CancellationToken cancellationToken = default);
+    Task<ResidentialHousingImport?> ReadForStudentAsync(int termCalendarId, int studentUid, CancellationToken cancellationToken = default);
+    Task<ResidentialHousingImport?> ReadForStudentInPeriodAsync(int periodId, int studentUid, CancellationToken cancellationToken = default);
 }

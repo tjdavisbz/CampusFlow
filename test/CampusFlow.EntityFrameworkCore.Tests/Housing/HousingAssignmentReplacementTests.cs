@@ -69,6 +69,7 @@ public class HousingAssignmentReplacementTests
     {
         var config=HousingCapacityWriterTests.Config();var source=Substitute.For<IElementsMigratedHousingReader>();
         source.ReadForPeriodAsync(2,Arg.Any<CancellationToken>()).Returns(_=>new ResidentialHousingImport{PeriodId=2,TermCalendarId=269,PeriodName="Spring 2027",Assignments=http.Migrated&&!http.MarkerCreated?[new(10,31,100,200,"Savell Hall","101","Test")]:[],RecoveredCommuters=http.RecoveredCommuter&&!http.MarkerCreated?[new(10,31,200,"Commuter","101","Test")]:[]});
+        source.ReadForStudentInPeriodAsync(2,Arg.Any<int>(),Arg.Any<CancellationToken>()).Returns(_=>new ResidentialHousingImport{PeriodId=2,TermCalendarId=269,PeriodName="Spring 2027",Assignments=http.Migrated&&!http.MarkerCreated?[new(10,31,100,200,"Savell Hall","101","Test")]:[],RecoveredCommuters=http.RecoveredCommuter&&!http.MarkerCreated?[new(10,31,200,"Commuter","101","Test")]:[]});
         var cache=new MemoryCache(new MemoryCacheOptions());cache.Set(ElementsHousingAuthentication.Key(config),"test");
         return new(config,cache,new HttpClient(http),migratedHousing:source,
             currentAssignmentExists:(student,period,_)=>Task.FromResult(http.Rows.Any(x=>x.Student==student&&x.Period==period)),

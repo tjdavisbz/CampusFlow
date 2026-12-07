@@ -34,11 +34,13 @@ public sealed partial class ElementsMealPlanBatchService : IElementsMealPlanBatc
     private readonly IElementsMealPlanTaxReadModel _tax;
     private readonly IElementsMealPlanBatchReadModel _read;
     private readonly HttpClient _http;
+    private readonly Func<int,StudentMealPlanAssignment,CancellationToken,Task> _zeroPlanCleanup;
     public ElementsMealPlanBatchService(IConfiguration config,IMemoryCache cache,IStudentInformationSystemMealPlanRemovalService assignments,
         IElementsMealPlanTaxReadModel tax,IElementsMealPlanBatchReadModel read):this(config,cache,assignments,tax,read,Shared){}
     internal ElementsMealPlanBatchService(IConfiguration config,IMemoryCache cache,IStudentInformationSystemMealPlanRemovalService assignments,
-        IElementsMealPlanTaxReadModel tax,IElementsMealPlanBatchReadModel read,HttpClient http)
-    {_config=config;_cache=cache;_assignments=assignments;_tax=tax;_read=read;_http=http;}
+        IElementsMealPlanTaxReadModel tax,IElementsMealPlanBatchReadModel read,HttpClient http,
+        Func<int,StudentMealPlanAssignment,CancellationToken,Task>? zeroPlanCleanup=null)
+    {_config=config;_cache=cache;_assignments=assignments;_tax=tax;_read=read;_http=http;_zeroPlanCleanup=zeroPlanCleanup??RemoveZeroPlanEntriesAsync;}
     private bool Enabled=>_config.GetValue<int>("MealPlans:SharedBatchMasterId")>0;
     public async Task VerifyDestinationAsync(CancellationToken ct=default)
     {
@@ -65,9 +67,7 @@ public sealed partial class ElementsMealPlanBatchService : IElementsMealPlanBatc
             throw new InvalidOperationException("The meal assignment must be confirmed before batching.");
         if(amount==0)
         {
-            if (assigned[0].Name.Trim().Equals("No Plan",StringComparison.OrdinalIgnoreCase) ||
-                assigned[0].Name.Trim().Equals("No Meal Plan",StringComparison.OrdinalIgnoreCase))
-                await RemoveZeroPlanEntriesAsync(studentUid,assigned[0],ct);
+            await _zeroPlanCleanup(studentUid,assigned[0],ct);
             return;
         }
         var row=assigned[0]; await EnsureAsync(new(studentUid,row.TermCalendarId,row.AssignmentId,row.MealPlanId,amount),ct);

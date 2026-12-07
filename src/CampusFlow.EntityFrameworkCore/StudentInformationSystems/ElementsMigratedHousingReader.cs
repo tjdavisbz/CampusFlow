@@ -18,12 +18,18 @@ public sealed class ElementsMigratedHousingReader(IConfiguration configuration)
     : IElementsMigratedHousingReader, ITransientDependency
 {
     public Task<ResidentialHousingImport?> ReadForPeriodAsync(int periodId, CancellationToken cancellationToken = default) =>
-        ReadAsync(periodId, null, cancellationToken);
+        ReadAsync(periodId, null, null, cancellationToken);
 
     public Task<ResidentialHousingImport?> ReadForTermAsync(int termCalendarId, CancellationToken cancellationToken = default) =>
-        termCalendarId == 269 ? ReadAsync(null, termCalendarId, cancellationToken) : Task.FromResult<ResidentialHousingImport?>(null);
+        termCalendarId == 269 ? ReadAsync(null, termCalendarId, null, cancellationToken) : Task.FromResult<ResidentialHousingImport?>(null);
 
-    private async Task<ResidentialHousingImport?> ReadAsync(int? periodId, int? termCalendarId, CancellationToken cancellationToken)
+    public Task<ResidentialHousingImport?> ReadForStudentAsync(int termCalendarId, int studentUid, CancellationToken cancellationToken = default) =>
+        termCalendarId == 269 && studentUid > 0 ? ReadAsync(null, termCalendarId, studentUid, cancellationToken) : Task.FromResult<ResidentialHousingImport?>(null);
+
+    public Task<ResidentialHousingImport?> ReadForStudentInPeriodAsync(int periodId, int studentUid, CancellationToken cancellationToken = default) =>
+        studentUid > 0 ? ReadAsync(periodId, null, studentUid, cancellationToken) : Task.FromResult<ResidentialHousingImport?>(null);
+
+    private async Task<ResidentialHousingImport?> ReadAsync(int? periodId, int? termCalendarId, int? studentUid, CancellationToken cancellationToken)
     {
         var settings = new SqlConnectionStringBuilder(configuration.GetConnectionString("ThesisElementsReadOnly"))
             { ApplicationIntent = ApplicationIntent.ReadOnly };
@@ -65,6 +71,7 @@ public sealed class ElementsMigratedHousingReader(IConfiguration configuration)
                 AND property.HousingPeriodID=@PeriodId AND property.IsDeleted=0
                 AND property.OriginalPropertyID=crosswalk.PropertyID
             WHERE v.TermCalendarID=@TermId AND v.Type='Student'
+                AND (@StudentUid IS NULL OR v.OwnerID=@StudentUid)
                 AND LTRIM(RTRIM(legacyRoom.Building)) NOT IN ('Commuter','Commuter Dorm')
                 -- Deallocation hard-deletes the current row. Elements' temporal
                 -- history retains its authority over stale CAMS data. Only the
@@ -78,10 +85,11 @@ public sealed class ElementsMigratedHousingReader(IConfiguration configuration)
                       ON currentProperty.HousingPeriodPropertyID=currentRoom.HousingPeriodPropertyID
                      AND currentProperty.HousingPeriodID=@PeriodId AND currentProperty.IsDeleted=0
                     WHERE currentAssignment.StudentUID=v.OwnerID AND currentAssignment.HousingPeriodID=@PeriodId)
-            ORDER BY v.OwnerID, v.AssignmentID;
+            ORDER BY v.OwnerID, v.AssignmentID OPTION (RECOMPILE);
             """, connection) { CommandTimeout = 60 };
         assignments.Parameters.Add("@PeriodId", SqlDbType.Int).Value = result.PeriodId;
         assignments.Parameters.Add("@TermId", SqlDbType.Int).Value = result.TermCalendarId;
+        assignments.Parameters.Add("@StudentUid", SqlDbType.Int).Value = (object?)studentUid ?? DBNull.Value;
         await using (var reader = await assignments.ExecuteReaderAsync(cancellationToken))
             while (await reader.ReadAsync(cancellationToken))
             {
@@ -90,7 +98,7 @@ public sealed class ElementsMigratedHousingReader(IConfiguration configuration)
                 result.Assignments.Add(new(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2),
                     reader.GetInt32(3), reader.GetString(4), reader.GetString(5), reader.GetString(6).Trim()));
             }
-        result.RecoveredCommuters = await ElementsCommuterCatalogRecovery.ReadAsync(connection, result.PeriodId, cancellationToken);
+        result.RecoveredCommuters = await ElementsCommuterCatalogRecovery.ReadAsync(connection, result.PeriodId, cancellationToken, studentUid);
         result.Validate();
         result.SourceSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
             { result.Assignments, result.RecoveredCommuters })))).ToLowerInvariant();

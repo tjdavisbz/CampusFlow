@@ -51,8 +51,16 @@ public class ElementsHousingReader(IConfiguration configuration, IElementsMigrat
             reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3));
         if (await reader.ReadAsync(cancellationToken))
             throw new InvalidOperationException("The student has multiple status records for this term.");
-        if (!result.HasAssignment && await MigratedStudentAssignmentAsync(studentUid, termCalendarId, cancellationToken) is { } imported)
-            result = result with { Building = imported.Building };
+        if (!result.HasAssignment && migrated is not null)
+        {
+            // Eligibility needs this student's building, not every room and
+            // roommate in the migrated term. Avoid repeated whole-roster reads
+            // from menus, bill review and the registration journey.
+            var imported = await migrated.ReadForStudentAsync(termCalendarId,studentUid,cancellationToken);
+            var building = imported?.RecoveredCommuters.SingleOrDefault(x=>x.StudentUid==studentUid)?.Building
+                ?? imported?.Assignments.SingleOrDefault(x=>x.StudentUid==studentUid)?.Building;
+            if (building is not null) result = result with { Building = building };
+        }
         return result;
     }
 

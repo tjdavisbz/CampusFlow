@@ -158,6 +158,9 @@ public class CopyHousingTermInput
 public sealed record HousingBillingReview(int StudentUid, int TermCalendarId, decimal CurrentAmount,
     decimal ProposedAmount, string Revision);
 public sealed record HousingBillingRecoveryLine(int StudentUid, string StudentName,
-    decimal CurrentAmount, decimal ProposedAmount);
+    decimal CurrentAmount, decimal ProposedAmount)
+{
+    public bool CurrentAmountVerified { get; init; } = true;
+}
 
 public sealed record HousingRoomRecoveryLine(int StudentUid,string StudentName,string CurrentRoom,string ProposedRoom);
