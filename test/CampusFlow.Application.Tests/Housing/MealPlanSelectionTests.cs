@@ -154,6 +154,19 @@ public class MealPlanSelectionTests
     }
 
     [Fact]
+    public async Task Staff_zero_price_exemption_supersedes_a_stale_paid_choice_without_deleting_the_audit_record()
+    {
+        StoredPaidPlan();
+        _assignments.GetAssignmentsAsync("10",Arg.Any<CancellationToken>()).Returns(
+            new StudentMealPlanAssignment[]{new(999,25,270,"Exempt — No Plan",0)});
+        var view=await _service.GetAsync("270");
+        Assert.Equal(25,view.SelectedMealPlanId);Assert.Equal("Exempt — No Plan",view.SelectedMealPlanName);
+        Assert.NotNull(view.SelectedHousingChoice);Assert.True(view.SyncedToStudentInformationSystem);
+        await _selections.DidNotReceiveWithAnyArgs().DeleteAsync(default(StudentHousingSelection)!,default,default);
+        await _sis.DidNotReceiveWithAnyArgs().AssignAsync(default!,default,default);
+    }
+
+    [Fact]
     public async Task Previously_removed_paid_plan_is_not_shown_but_GET_retains_its_audit_record()
     {
         StoredPaidPlan();

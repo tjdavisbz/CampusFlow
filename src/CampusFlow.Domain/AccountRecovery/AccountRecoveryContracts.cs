@@ -20,7 +20,7 @@ public sealed record RecoveryQuestion(bool SourceAvailable, int? Id, string? Tex
 public sealed record RecoveryDirectoryAccount(Guid ObjectId, string UserPrincipalName, bool Enabled, bool IsMember,
     bool IsPrivileged, bool IsSynchronized);
 public enum RecoveryPasswordWriteResult { Accepted, PolicyRejected, Unavailable, Unknown }
-public enum RecoveryNotice { None, NotVerified, RateLimited, PasswordMismatch, PasswordPolicy, Expired }
+public enum RecoveryNotice { None, NotVerified, RateLimited, PasswordMismatch, PasswordPolicy, Expired, AccountNotReady }
 public enum RecoveryStep { Identity, Question, Password, Complete, Unavailable, Unknown }
 
 [DisableAuditing]

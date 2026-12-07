@@ -266,7 +266,9 @@
             (preview.roomChanges || []).forEach(line => { const li=document.createElement('li'); li.textContent=`${line.studentName || line.studentUid}: ${line.currentRoom} → ${line.proposedRoom}`; roomList.append(li); });
             (preview.billingChanges || []).forEach(line => {
                 const li = document.createElement('li');
-                li.textContent = `${line.studentName || line.studentUid}: ${money(line.currentAmount)} currently in housing charges → ${money(line.proposedAmount)} after reconciliation`;
+                li.textContent = line.currentAmountVerified === false
+                    ? `${line.studentName || line.studentUid}: replace existing housing charges with ${money(line.proposedAmount)}`
+                    : `${line.studentName || line.studentUid}: ${money(line.currentAmount)} currently in housing charges → ${money(line.proposedAmount)} after reconciliation`;
                 billingList.append(li);
             });
             el('recovery-preview').hidden = false;

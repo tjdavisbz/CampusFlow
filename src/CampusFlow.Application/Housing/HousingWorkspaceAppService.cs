@@ -260,7 +260,7 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
                 if (proposedCharges[id].Count != 0)
                     throw new UserFriendlyException("Commuter recovery cannot change charges. Review this housing plan separately.");
             }
-            else
+            else if (!authoritative)
             {
                 try { await _billingWriter.VerifyCanReconcileAsync(id, pricing.TermCalendarId, documents); }
                 catch (InvalidOperationException error)

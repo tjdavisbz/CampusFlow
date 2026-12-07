@@ -23,10 +23,10 @@ public sealed partial class ElementsMealPlanBatchService
             JOIN dbo.BillingBatch b ON b.OwnerUID=a.StudentUID AND b.TermCalendarID=p.TermCalendarID AND b.TransDocID=p.TransDocID
             JOIN dbo.BatchMaster m ON m.BatchMasterID=b.BatchMasterID
             WHERE a.StudentUID=@Student AND a.AssignmentID=@Assignment AND p.MealPlanID=@Plan
-              AND p.TermCalendarID=@Term AND p.Amount=0 AND LTRIM(RTRIM(p.MealPlanName)) IN ('No Plan','No Meal Plan')
+              AND p.TermCalendarID=@Term AND p.Amount=0
               AND COALESCE(b.Debits,0)=0 AND COALESCE(b.Credits,0)=0 AND COALESCE(b.ARTypeID,0)=0
               AND COALESCE(b.RefNo,'')='' AND LTRIM(RTRIM(b.Description))='Meal Plan'
-              AND m.Comment='Meal Plan Charges' AND m.Status='Open' AND m.TermBased=1 AND m.SourceModuleID IN (2,15);
+              AND m.Comment='Meal Plan Charges' AND m.Status='Open' AND m.SourceModuleID IN (2,15);
             """,db){CommandTimeout=20};
         query.Parameters.AddWithValue("@Student",student);query.Parameters.AddWithValue("@Assignment",assignment.AssignmentId);
         query.Parameters.AddWithValue("@Plan",assignment.MealPlanId);query.Parameters.AddWithValue("@Term",assignment.TermCalendarId);

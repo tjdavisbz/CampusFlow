@@ -37,6 +37,14 @@ public sealed class AccountRecoveryPageTests
     }
     private static PasswordResetModel.RecoveryInput Identity() => new()
     { FirstName = "Synthetic", LastName = "Student", Ssn = "000-00-1234", BirthDate = "2000-01-02" };
+    [Theory][InlineData(RecoveryStep.Unavailable,RecoveryNotice.AccountNotReady,true)]
+    [InlineData(RecoveryStep.Unavailable,RecoveryNotice.None,false)]
+    [InlineData(RecoveryStep.Identity,RecoveryNotice.AccountNotReady,false)]
+    public async Task Account_setup_message_requires_the_specific_server_notice_and_unavailable_step(RecoveryStep step,RecoveryNotice notice,bool expected)
+    {
+        var page=Page(new FakeWorkflow{Next=new(){Step=step,Notice=notice,Message=SyntheticPassword}});
+        await page.OnGetAsync();Assert.Equal(expected,page.AccountNotReady);Assert.NotEqual(SyntheticPassword,page.Feedback);AssertCleared(page);
+    }
     private static void AssertCleared(PasswordResetModel page, PasswordResetModel.RecoveryInput? old = null)
     {
         Assert.Empty(page.ModelState);
@@ -205,7 +213,7 @@ public sealed class AccountRecoveryAnonymousPageTests : CampusFlowWebTestBase
         var response = await Client.GetAsync("/Account/PasswordReset"); Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var html = await response.Content.ReadAsStringAsync(); Assert.Contains("Online account recovery is currently unavailable", html);
         Assert.DoesNotContain("<form", html); Assert.DoesNotContain("__Host-CFRecovery", html);
-        Assert.Contains("href=\"/Account/MicrosoftLogin\"", html); Assert.DoesNotContain("returnUrl=", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("href=\"/Account/Portal\"", html); Assert.DoesNotContain("returnUrl=", html, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("no-store", response.Headers.CacheControl?.ToString() ?? "");
         Assert.Equal("no-referrer", response.Headers.GetValues("Referrer-Policy").Single());
     }
@@ -281,7 +289,14 @@ public sealed class AccountRecoveryRenderedPageTests : CampusFlowWebTestBase
         }
         if(step is RecoveryStep.Password or RecoveryStep.Complete)
             Assert.DoesNotContain("change it again",html,StringComparison.OrdinalIgnoreCase);
-        Assert.Single(doc.DocumentNode.SelectNodes("//a[@href='/Account/MicrosoftLogin']")!);
+        Assert.Single(doc.DocumentNode.SelectNodes("//a[@href='/Account/Portal']")!);
+        if(step==RecoveryStep.Password)
+        {
+            Assert.Contains("Your identity has been verified",html);
+            Assert.DoesNotContain("First, verify your identity",html);
+            Assert.Contains("8–256 characters",html);
+            Assert.Contains("English letters",html);
+        }
         if(Environment.GetEnvironmentVariable("CF028_UI_HTML_DIR") is {Length:>0} dir)
         {Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,step.ToString().ToLowerInvariant()+".html"),html);File.WriteAllText(Path.Combine(dir,step.ToString().ToLowerInvariant()+".headers.json"),System.Text.Json.JsonSerializer.Serialize(new Dictionary<string,string>{{"Content-Security-Policy",response.Headers.GetValues("Content-Security-Policy").Single()}}));}
     }

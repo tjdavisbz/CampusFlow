@@ -75,10 +75,10 @@ public sealed class ThesisElementsBillingRecalculationService : IStudentInformat
                 var choiceBody = await ReadAsync(choices, token);
                 if (choiceBody?["data"]?["authorizeActions"]?.AsArray().Any(x => x?["uniqueId"]?.GetValue<string>() == "Recalculate") != true)
                     throw new InvalidOperationException("Elements did not offer the Recalculate billing action.");
-                using var active = Request(HttpMethod.Get, new Uri(gateway, "api/billing/authorize/jobs/active"), bearer);
-                var activeBody = await ReadAsync(active, token);
-                if (activeBody is not JsonObject activeObject || !activeObject.ContainsKey("data") || activeObject["data"] is not null)
-                    throw new InvalidOperationException("An existing Elements billing job needs to finish or be reconciled before this bill can be refreshed.");
+                // The active-job endpoint describes the integration account's latest
+                // bulk job, not this student's refresh. It can remain InProgress
+                // with failed items and used to block every other student's bill.
+                // Submit a separate job and track only its returned identifier.
                 using var request = Request(HttpMethod.Post, new Uri(gateway, "api/billing/authorize/jobs"), bearer);
                 request.Content = new StringContent(JsonSerializer.Serialize(new
                 {
@@ -88,7 +88,13 @@ public sealed class ThesisElementsBillingRecalculationService : IStudentInformat
                 state.SubmissionUnconfirmed = true;
                 using var result = await _client.SendAsync(request, token);
                 if (result.StatusCode != HttpStatusCode.Accepted && result.StatusCode != HttpStatusCode.OK)
+                {
+                    // An explicit client rejection did not accept a job. Do not
+                    // permanently poison this student's next attempt as unknown.
+                    if ((int)result.StatusCode is >= 400 and < 500 && result.StatusCode != HttpStatusCode.RequestTimeout)
+                        state.SubmissionUnconfirmed = false;
                     throw new InvalidOperationException($"Elements did not confirm the billing job submission (HTTP {(int)result.StatusCode}). Student Billing must reconcile it before retrying.");
+                }
                 var body = JsonNode.Parse(await result.Content.ReadAsStringAsync(token));
                 if (body?["isSuccess"]?.GetValue<bool>() != true || body?["data"]?["backgroundTaskId"]?.GetValue<int>() is not > 0)
                     throw new InvalidOperationException("Elements accepted the billing request without a confirmed job identifier. Approval was stopped.");

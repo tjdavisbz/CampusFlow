@@ -72,7 +72,7 @@ public partial class HousingApplyTests
             [new("Bridges/Teeter",137,2500),new("60 Meal Plan",165,715),new("60 Meal Plan Tax",261,58.99m),new("Regent Tenant (Tracking Only)",140,0)],243));
         Desired(x=>x[0].Occupants.Add(new(){StudentUid=10,Rate="Standard"}));
         await _service.ApplyAssignmentsAsync(Input());
-        await _billing.Received(1).VerifyCanReconcileAsync(10,268,Arg.Is<IReadOnlyCollection<int>>(x=>x.Count==2&&x.Contains(137)&&x.Contains(243)),Arg.Any<CancellationToken>());
+        await _billing.Received(1).ReconcileAsync(10,268,Arg.Any<IReadOnlyList<HousingChargeLine>>(),Arg.Is<IReadOnlyCollection<int>>(x=>x.Count==2&&x.Contains(137)&&x.Contains(243)),Arg.Any<CancellationToken>());
         await _billing.Received(1).ReconcileAsync(10,268,Arg.Any<IReadOnlyList<HousingChargeLine>>(),Arg.Is<IReadOnlyCollection<int>>(x=>!x.Contains(165)&&!x.Contains(261)&&!x.Contains(140)),Arg.Any<CancellationToken>());
     }
     [Fact]public async Task Capacity_only_apply_needs_no_fee_schedule_and_writes_no_billing()
@@ -114,7 +114,7 @@ public partial class HousingApplyTests
     [Fact]public async Task Concurrent_draft_change_before_claim_prevents_all_writes()
     {
         Desired(x=>x[0].Occupants.Add(new(){StudentUid=10,Rate="Standard"}));var input=Input();
-        _billing.VerifyCanReconcileAsync(Arg.Any<int>(),Arg.Any<int>(),Arg.Any<IReadOnlyCollection<int>>(),Arg.Any<CancellationToken>()).Returns(_=>{_draft.ConcurrencyStamp=Guid.NewGuid().ToString();return Task.CompletedTask;});
+        _reader.GetRoomsAsync(1,Arg.Any<CancellationToken>()).Returns(_=>{_draft.ConcurrencyStamp=Guid.NewGuid().ToString();return Task.FromResult(_before);});
         await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(input));Assert.Empty(_writer.Calls);
     }
     [Fact]public async Task Fee_revision_change_prevents_all_writes()
@@ -184,6 +184,18 @@ public partial class HousingApplyTests
     }
     private static RecoverHousingDraftInput Recover(HousingRecoveryPreview preview)=>new()
     {PeriodId=preview.PeriodId,RunId=preview.RunId,Revision=preview.Revision,RecoveryRevision=preview.RecoveryRevision,Confirmed=true,Mode=preview.Mode,RateRevision=preview.RateRevision,Reason="Reviewed the live rooms and housing batch"};
+    [Fact] public async Task Authoritative_recovery_preview_skips_completed_rooms_and_all_per_student_billing_reads()
+    {
+        SavedCommuterBatch();_writer.FailAtStudent=2;
+        await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input(false)));
+        ReplicaTracksWriter();_writer.FailAtStudent=null;_billing.ClearReceivedCalls();_writer.Calls.Clear();
+        var desired=_draft.RoomsJson;
+        var preview=await _service.PreviewRecoveryAsync(1);
+        Assert.True(HousingApplyProgress.Read(_draft)!.AuthoritativeAssignments);
+        Assert.Equal(113,preview.SavedAssignments);Assert.Equal(1,preview.AlreadyAssigned);Assert.Equal(112,preview.RemainingAssignments);
+        Assert.Equal(113,preview.BillingChanges.Count);Assert.All(preview.BillingChanges,line=>Assert.False(line.CurrentAmountVerified));
+        Assert.Empty(_billing.ReceivedCalls());Assert.Empty(_writer.Calls);Assert.Equal(desired,_draft.RoomsJson);
+    }
     [Fact] public async Task Reviewed_deleted_history_is_acknowledged_before_assignment_with_all_113_preserved()
     {
         await FailedCommuterRun();
@@ -301,12 +313,15 @@ public partial class HousingApplyTests
         Assert.Equal("Completed",result.ApplyStatus);Assert.Equal(112,_writer.Calls.Count);
         Assert.Empty(_billing.ReceivedCalls());Assert.Equal(113,HousingApplyProgress.Read(_draft)!.Operations.Count(x=>x.StartsWith("Existing billing preserved")));
     }
-    [Fact]public async Task Normal_apply_keeps_billing_safeguard_and_reports_it_before_claim_or_room_write()
+    [Fact]public async Task Billing_failure_retains_the_plan_and_verified_room_operations_for_recovery()
     {
         Desired(x=>x[1].Occupants.Add(new(){StudentUid=10,Rate="Standard"}));var plan=_draft.RoomsJson;
-        _billing.VerifyCanReconcileAsync(Arg.Any<int>(),Arg.Any<int>(),Arg.Any<IReadOnlyCollection<int>>(),Arg.Any<CancellationToken>()).Returns(Task.FromException(new InvalidOperationException("Existing non-CampusFlow housing charge")));
-        var error=await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input(false)));
-        Assert.Contains("before any assignment changed",error.Message);Assert.Contains("Existing non-CampusFlow",error.Message);Assert.Empty(_writer.Calls);Assert.Null(HousingApplyProgress.Read(_draft));Assert.Equal(plan,_draft.RoomsJson);
+        _billing.ReconcileAsync(Arg.Any<int>(),Arg.Any<int>(),Arg.Any<IReadOnlyList<HousingChargeLine>>(),Arg.Any<IReadOnlyCollection<int>>(),Arg.Any<CancellationToken>()).Returns(Task.FromException(new InvalidOperationException("Billing temporarily unavailable")));
+        await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input(false)));
+        Assert.Equal("Needs review",HousingApplyProgress.Read(_draft)!.Status);
+        Assert.Contains("Room assignment verified for 10",HousingApplyProgress.Read(_draft)!.Operations);
+        Assert.Equal(plan,_draft.RoomsJson);
+        await _billing.DidNotReceiveWithAnyArgs().VerifyCanReconcileAsync(default,default,default!,default);
     }
 
     private sealed class Writer(Func<HousingApplyProgress?> progress):IElementsHousingAssignmentWriter

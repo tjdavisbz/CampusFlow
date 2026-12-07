@@ -101,6 +101,8 @@ public class MealPlanAppService : CampusFlowAppService, IMealPlanAppService
             var assigned = (await _assignments.GetAssignmentsAsync(profile.ExternalStudentId))
                 .Where(x => x.TermCalendarId == termId).ToArray();
             if (assigned.Length == 0) selection = null; // Read-only reconciliation; retain the prior choice for audit.
+            else if (assigned.Length == 1 && assigned[0].Amount == 0 && assigned[0].MealPlanId != selection.ExternalMealPlanId)
+                selection = null; // A staff-recorded exemption supersedes the student's former paid choice.
             else if (!assigned.Any(x => x.MealPlanId == selection.ExternalMealPlanId))
                 throw new UserFriendlyException("Your meal-plan assignment has changed. Contact Student Billing to review it before choosing another plan.");
         }

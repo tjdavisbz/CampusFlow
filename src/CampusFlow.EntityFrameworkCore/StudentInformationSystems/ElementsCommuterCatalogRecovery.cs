@@ -33,6 +33,7 @@ internal static class ElementsCommuterCatalogRecovery
           AND currentRoom.OriginalRoomID=oldRoom.OriginalRoomID
         LEFT JOIN dbo.Student s ON s.StudentUID=a.StudentUID
         WHERE a.HousingPeriodID=@PeriodId AND a.IsDeleted=0
+          AND (@StudentUid IS NULL OR a.StudentUID=@StudentUid)
           AND LTRIM(RTRIM(oldProperty.PropertyName)) IN ('Commuter','Commuter Dorm')
           AND NOT EXISTS (
             SELECT 1 FROM StudentLife.HousingPeriodRoomAssignments FOR SYSTEM_TIME ALL later
@@ -41,14 +42,15 @@ internal static class ElementsCommuterCatalogRecovery
               AND laterRoom.HousingPeriodID=later.HousingPeriodID
             WHERE later.StudentUID=a.StudentUID AND later.HousingPeriodID=a.HousingPeriodID
               AND laterRoom.CreatedOn>oldRoom.CreatedOn AND later.ValidFrom>=a.ValidTo)
-        ORDER BY a.StudentUID;
+        ORDER BY a.StudentUID OPTION (RECOMPILE);
         """;
 
     internal static async Task<List<RecoveredCommuterAssignment>> ReadAsync(SqlConnection connection, int periodId,
-        CancellationToken ct)
+        CancellationToken ct, int? studentUid = null)
     {
         await using var command = new SqlCommand(Query, connection) { CommandTimeout = 60 };
         command.Parameters.Add("@PeriodId", SqlDbType.Int).Value = periodId;
+        command.Parameters.Add("@StudentUid", SqlDbType.Int).Value = (object?)studentUid ?? DBNull.Value;
         var assignments = new List<RecoveredCommuterAssignment>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))

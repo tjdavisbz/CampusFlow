@@ -31,6 +31,7 @@ public sealed class PasswordResetModel(IAccountRecoveryWorkflow workflow, IConfi
     public string? Question { get; private set; }
     public string? Feedback { get; private set; }
     public string? Username { get; private set; }
+    public bool AccountNotReady { get; private set; }
     public string ScriptNonce { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
 
     public Task<IActionResult> OnGetAsync() => ExecuteAsync(() =>
@@ -131,6 +132,7 @@ public sealed class PasswordResetModel(IAccountRecoveryWorkflow workflow, IConfi
     private void Apply(AccountRecoveryResult result)
     {
         Step = Enum.IsDefined(result.Step) ? result.Step : RecoveryStep.Unavailable;
+        AccountNotReady = Step == RecoveryStep.Unavailable && result.Notice == RecoveryNotice.AccountNotReady;
         Username = Step == RecoveryStep.Complete ? result.UserPrincipalName : null;
         Question = Step == RecoveryStep.Question ? result.Question : null;
         if (Step is RecoveryStep.Question or RecoveryStep.Password)

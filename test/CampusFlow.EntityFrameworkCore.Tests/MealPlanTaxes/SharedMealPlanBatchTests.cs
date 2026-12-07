@@ -36,6 +36,7 @@ public class SharedMealPlanBatchTests
         public readonly IElementsMealPlanTaxReadModel Tax=Substitute.For<IElementsMealPlanTaxReadModel>();
         public readonly IStudentInformationSystemMealPlanRemovalService Assignments=Substitute.For<IStudentInformationSystemMealPlanRemovalService>();
         public ElementsMealPlanBatchService Service {get;}
+        public int ZeroCleanups;
         public Fixture(Dictionary<string,string?>? settings=null)
         {
             Tax.DestinationAsync(Arg.Any<CancellationToken>()).Returns(new MealPlanTaxDestination(300,261,8047,300,200));
@@ -48,7 +49,7 @@ public class SharedMealPlanBatchTests
                         r["arTypeID"]!.GetValue<int>(),r["amount"]!.GetValue<decimal>(),r["refNo"]!.GetValue<string>(),r["description"]!.GetValue<string>(),r["transDOCID"]!.GetValue<int>()==165?"meal plan":"sales tax")).ToList();
                 return new MealPlanBatchSnapshot(165,entries,new[]{100,200,300});
             });
-            Service=new(new ConfigurationBuilder().AddInMemoryCollection(settings??Settings()).Build(),new MemoryCache(new MemoryCacheOptions()),Assignments,Tax,Read,new HttpClient(Http));
+            Service=new(new ConfigurationBuilder().AddInMemoryCollection(settings??Settings()).Build(),new MemoryCache(new MemoryCacheOptions()),Assignments,Tax,Read,new HttpClient(Http),(student,assignment,ct)=>{ZeroCleanups++;return Task.CompletedTask;});
             Http.Rows.Add(Row(Target,1,100,false));Http.Rows.Add(Row(Target,2,200,true));
         }
     }
@@ -155,7 +156,7 @@ public class SharedMealPlanBatchTests
     {
         var f=new Fixture();await f.Service.AfterAssignmentAsync(10,9);Assert.Equal(2,f.Http.Puts.Count);
         f.Assignments.GetAssignmentsAsync("11",Arg.Any<CancellationToken>()).Returns(new[]{new StudentMealPlanAssignment(43,16,269,"No meals",0m)});
-        await f.Service.AfterAssignmentAsync(11,16);Assert.Equal(2,f.Http.Puts.Count);
+        await f.Service.AfterAssignmentAsync(11,16);Assert.Equal(2,f.Http.Puts.Count);Assert.Equal(1,f.ZeroCleanups);
     }
     [Fact]public async Task A_brief_assignment_reporting_delay_retries_only_reads_before_billing_moves()
     {

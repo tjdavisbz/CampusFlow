@@ -21,12 +21,7 @@ public partial class HousingWorkspaceAppService
         {
             if (progress.AuthoritativeAssignments)
             {
-                var oldRooms = before.SelectMany(r => r.Occupants.Select(o => (Room:r.Id, Person:o))).ToDictionary(x => x.Person.StudentUid);
-                var targets = desired.SelectMany(r => r.Occupants.Select(o => (Room:r.Id, Person:o))).ToDictionary(x => x.Person.StudentUid);
-                var ids = oldRooms.Keys.Union(targets.Keys).Where(id => !oldRooms.TryGetValue(id,out var a) ||
-                    !targets.TryGetValue(id,out var b) || a.Room != b.Room || a.Person.Rate != b.Person.Rate ||
-                    a.Person.IntentionalSingle != b.Person.IntentionalSingle).Order().ToList();
-                plan = new(ids, ids, ids.Where(targets.ContainsKey).ToList());
+                plan = HousingAuthoritativeRecovery.Review(before, desired, current);
             }
             else plan = HousingPartialRecovery.Review(before,desired,current,RecoveryOperations(draft,progress));
         }
@@ -64,6 +59,15 @@ public partial class HousingWorkspaceAppService
                     ? HousingChargeCalculator.Quote(pricing.TermCalendarId,target.Room.Building,target.Occupant.Rate,
                         target.Occupant.IntentionalSingle,pricing.Fees,rates.Rates,pricing.SingleTransactionDocumentId,pricing.SingleAccountsReceivableTypeId)
                     : [];
+                if (progress.AuthoritativeAssignments)
+                {
+                    // Do not serially fetch every student's vendor batch just to
+                    // preview a replacement. This previously exhausted the browser
+                    // request before it could display the retained recovery plan.
+                    lines.Add(new(id,next.TryGetValue(id,out target)?target.Occupant.Name:old[id].Name,
+                        0,wanted.Sum(x=>x.Amount)) { CurrentAmountVerified = false });
+                    continue;
+                }
                 var review = await _billingWriter.ReviewAsync(id,pricing.TermCalendarId,wanted,documents);
                 if (review.StudentUid != id || review.TermCalendarId != pricing.TermCalendarId || string.IsNullOrWhiteSpace(review.Revision))
                     throw new InvalidOperationException("The housing billing review identity could not be verified.");
