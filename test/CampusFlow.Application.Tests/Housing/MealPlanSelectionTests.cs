@@ -153,10 +153,10 @@ public class MealPlanSelectionTests
         Eligibility("Residential Undergraduate", "Commuter");
     }
 
-    [Fact]
-    public async Task Staff_zero_price_exemption_supersedes_a_stale_paid_choice_without_deleting_the_audit_record()
+    [Theory][InlineData(true)][InlineData(false)]
+    public async Task Staff_zero_price_exemption_supersedes_a_stale_paid_choice_without_deleting_the_audit_record(bool synced)
     {
-        StoredPaidPlan();
+        StoredPaidPlan(synced);
         _assignments.GetAssignmentsAsync("10",Arg.Any<CancellationToken>()).Returns(
             new StudentMealPlanAssignment[]{new(999,25,270,"Exempt — No Plan",0)});
         var view=await _service.GetAsync("270");

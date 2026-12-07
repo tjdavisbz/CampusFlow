@@ -95,15 +95,15 @@ public class MealPlanAppService : CampusFlowAppService, IMealPlanAppService
         var selection = string.IsNullOrWhiteSpace(result.TermName)
             ? null
             : await _selections.FindAsync(x => x.StudentProfileId == profile.Id && x.TermName == result.TermName);
-        if (selection is { ExternalMealPlanId: not null, SyncedToStudentInformationSystem: true } &&
+        if (selection is { ExternalMealPlanId: not null } &&
             profile.Provider == StudentInformationSystemProvider.ThesisElements)
         {
             var assigned = (await _assignments.GetAssignmentsAsync(profile.ExternalStudentId))
                 .Where(x => x.TermCalendarId == termId).ToArray();
-            if (assigned.Length == 0) selection = null; // Read-only reconciliation; retain the prior choice for audit.
+            if (assigned.Length == 0 && selection.SyncedToStudentInformationSystem) selection = null; // Retain unsent pending choices and every audit record.
             else if (assigned.Length == 1 && assigned[0].Amount == 0 && assigned[0].MealPlanId != selection.ExternalMealPlanId)
                 selection = null; // A staff-recorded exemption supersedes the student's former paid choice.
-            else if (!assigned.Any(x => x.MealPlanId == selection.ExternalMealPlanId))
+            else if (selection.SyncedToStudentInformationSystem && !assigned.Any(x => x.MealPlanId == selection.ExternalMealPlanId))
                 throw new UserFriendlyException("Your meal-plan assignment has changed. Contact Student Billing to review it before choosing another plan.");
         }
         result.SelectedHousingChoice = selection?.HousingChoice;
