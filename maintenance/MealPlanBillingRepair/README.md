@@ -4,6 +4,9 @@ This is a preview-first, one-time repair for Jeff List v17 items 2, 8, 9 and 10.
 It uses the normal CampusFlow batching and durable tax services. It does not
 remove/recreate meal assignments, approve a bill, submit payments or post a ledger.
 All background workers are disabled in this utility.
+The host uses the portal's service-provider setup and reads its durable tax store
+before any write. Already-correct assignments are skipped; progress output is
+limited to completed/total counts.
 
 Run it on the matching Azure app with that app's existing environment settings:
 
