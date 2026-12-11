@@ -14,6 +14,7 @@ using System;
 using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
 using CampusFlow.Web.Portals;
 using CampusFlow.AdvisorPortal;
 namespace CampusFlow.Web.Menus;
@@ -36,8 +37,8 @@ public class CampusFlowMenuContributor : IMenuContributor
         var accountAccess = context.ServiceProvider.GetRequiredService<StudentOnlyAccountAccess>();
         var studentProfile = await currentStudentView.GetProfileAsync();
         var hasStudentProfile = studentProfile is not null;
-        var studentOnly = hasStudentProfile && !currentStudentView.IsImpersonating &&
-            await accountAccess.IsStudentOnlyAsync();
+        var studentOnly = currentStudentView.IsImpersonating ||
+            (hasStudentProfile && await accountAccess.IsStudentOnlyAsync());
         var staffAccess = currentUser.IsAuthenticated && !studentOnly &&
             await accountAccess.HasStaffAccessAsync();
 
@@ -98,22 +99,6 @@ public class CampusFlowMenuContributor : IMenuContributor
                 string.Equals(context.ServiceProvider.GetRequiredService<Volo.Abp.MultiTenancy.ICurrentTenant>().Name,
                     "nelson", StringComparison.OrdinalIgnoreCase))
             {
-                var showHousing = false;
-                try
-                {
-                    var termLookup = context.ServiceProvider.GetServices<CampusFlow.StudentInformationSystems.IStudentInformationSystemTermLookup>()
-                        .SingleOrDefault(x => x.Provider == studentProfile.Provider);
-                    var selectedTerm = termLookup is null ? null : await context.ServiceProvider
-                        .GetRequiredService<CampusFlow.Web.Students.IStudentTermSelection>().ResolveAsync(studentProfile, termLookup);
-                    showHousing = (await context.ServiceProvider.GetRequiredService<CampusFlow.Housing.IMealPlanAppService>()
-                        .GetAsync(selectedTerm?.ExternalTermId)).HousingRequired;
-                }
-                catch (Exception exception)
-                {
-                    context.ServiceProvider.GetRequiredService<ILogger<CampusFlowMenuContributor>>()
-                        .LogWarning(exception, "Unable to determine housing menu eligibility.");
-                }
-                if (showHousing)
                 student.AddItem(new ApplicationMenuItem(
                     CampusFlowMenus.Housing,
                     "Housing & Meal Plan",
@@ -138,6 +123,10 @@ public class CampusFlowMenuContributor : IMenuContributor
                 string.Equals(context.ServiceProvider.GetRequiredService<Volo.Abp.MultiTenancy.ICurrentTenant>().Name,
                     "nelson", StringComparison.OrdinalIgnoreCase))
             {
+                if (StudentOnlyAccountAccess.IsNelsonStudentMailbox(currentUser.Email ?? "") &&
+                    context.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>("PasswordRecovery:Enabled"))
+                student.AddItem(new ApplicationMenuItem("Student.SecurityQuestion", "Security question",
+                    "~/Account/SecurityQuestion", icon: "fa fa-shield-halved", order: 11));
                 student.AddItem(new ApplicationMenuItem(
                     CampusFlowMenus.PrivacyPasswords,
                     "FERPA / Privacy Passwords",

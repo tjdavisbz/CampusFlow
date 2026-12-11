@@ -33,6 +33,7 @@ public class BillingRecalculationServiceTests
         public Queue<string> Polls { get; } = new();
         public bool LoseStartResponse { get; set; }
         public bool Production { get; set; }
+        public TaskCompletionSource? HoldFirstPost, FirstPostEntered;
         public int Posts => Calls.Count(x => x.Method == HttpMethod.Post);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -56,6 +57,8 @@ public class BillingRecalculationServiceTests
             {
                 Assert.Equal("/api/billing/authorize/jobs", request.RequestUri.AbsolutePath);
                 Payload = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+                if (Posts == 1 && HoldFirstPost is not null)
+                { FirstPostEntered?.TrySetResult(); await HoldFirstPost.Task.WaitAsync(cancellationToken); }
                 if (LoseStartResponse) throw new HttpRequestException("Response lost after submission");
                 return Response(StartStatus, StartBody);
             }
@@ -184,10 +187,33 @@ public class BillingRecalculationServiceTests
     public async Task Explicitly_rejected_submissions_can_retry_without_a_permanent_unknown_state(int status)
     {
         var handler=new Handler{StartStatus=(HttpStatusCode)status};var service=Service(handler);
-        await Assert.ThrowsAsync<InvalidOperationException>(()=>service.RecalculateAsync("10","269",Guid.NewGuid()));
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(()=>service.RecalculateAsync("10","269",Guid.NewGuid()));
         handler.StartStatus=HttpStatusCode.Accepted;
         await service.RecalculateAsync("10","269",Guid.NewGuid());
         Assert.Equal(2,handler.Posts);
+    }
+
+    [Theory] [InlineData(409)] [InlineData(429)]
+    public async Task A_busy_vendor_response_is_retryable_and_never_becomes_an_unknown_or_successful_refresh(int status)
+    {
+        var handler=new Handler{StartStatus=(HttpStatusCode)status};var service=Service(handler);
+        var error=await Assert.ThrowsAsync<BillRefreshBusyException>(()=>service.RecalculateAsync("10","269",Guid.NewGuid()));
+        Assert.Equal(BillRefreshBusyException.StudentMessage,error.Message);Assert.Equal(1,handler.Posts);
+        Assert.DoesNotContain(handler.Calls,c=>c.Path.EndsWith("jobs/1014"));
+        handler.StartStatus=HttpStatusCode.Accepted;
+        await service.RecalculateAsync("10","269",Guid.NewGuid());Assert.Equal(2,handler.Posts);
+    }
+
+    [Fact] public async Task Different_students_do_not_submit_overlapping_jobs_from_the_same_integration_account()
+    {
+        var handler=new Handler{HoldFirstPost=new(TaskCreationOptions.RunContinuationsAsynchronously),
+            FirstPostEntered=new(TaskCreationOptions.RunContinuationsAsynchronously)};
+        var service=Service(handler);var first=service.RecalculateAsync("10","269",Guid.NewGuid());
+        await handler.FirstPostEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var second=service.RecalculateAsync("11","269",Guid.NewGuid());
+        try { Assert.Equal(1,handler.Posts); Assert.False(second.IsCompleted); }
+        finally { handler.HoldFirstPost.TrySetResult(); }
+        await Task.WhenAll(first,second);Assert.Equal(2,handler.Posts);
     }
 
     [Fact]

@@ -37,6 +37,26 @@ public sealed class AccountRecoveryStoreTests:CampusFlowEntityFrameworkCoreTestB
         using(tenant.Change(second,"nelson"))Assert.Null(await GetRequiredService<IAccountRecoveryVerificationStore>().GetAsync(10));
         using(tenant.Change(second,"another-university"))await Assert.ThrowsAsync<InvalidOperationException>(()=>GetRequiredService<IAccountRecoveryVerificationStore>().GetAsync(10));
     }
+    [Fact] public async Task Own_question_enrollment_is_hashed_round_trips_and_requires_current_answer_and_revision_to_change()
+    {
+        var tenantId = Guid.NewGuid(); using var owner = GetRequiredService<ICurrentTenant>().Change(tenantId,"nelson");
+        var store = GetRequiredService<IAccountRecoveryQuestionStore>();
+        var reader = GetRequiredService<IAccountRecoveryVerificationStore>();
+        Assert.True(await store.SaveAsync(42,null,1000001,"Synthetic question?","","Original synthetic answer"));
+        var original = (await reader.GetAsync(42))!;
+        Assert.True(original.IsPortalEnrollment); Assert.Equal(0,original.LegacyStudentUid);
+        Assert.True(RecoveryAnswerHash.Verify("Original synthetic answer",original.AnswerHash));
+        Assert.False(await store.SaveAsync(42,null,1000002,"Another?","Original synthetic answer","New synthetic answer"));
+        Assert.False(await store.SaveAsync(42,original.SourceFingerprint,1000002,"Another?","wrong answer","New synthetic answer"));
+        Assert.True(await store.SaveAsync(42,original.SourceFingerprint,1000002,"Another?","Original synthetic answer","New synthetic answer"));
+        Assert.False(await store.SaveAsync(42,original.SourceFingerprint,1000003,"Another?","New synthetic answer","Third synthetic answer"));
+        var updated = (await reader.GetAsync(42))!;
+        Assert.NotEqual(original.SourceFingerprint,updated.SourceFingerprint);
+        Assert.True(RecoveryAnswerHash.Verify("New synthetic answer",updated.AnswerHash));
+        Assert.False(RecoveryAnswerHash.Verify("Original synthetic answer",updated.AnswerHash));
+        using var other = GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid(),"nelson");
+        Assert.Null(await reader.GetAsync(42));
+    }
     private IAccountRecoveryRequestStore Store => GetRequiredService<IAccountRecoveryRequestStore>();
     private static RecoveryQuestion Question => new(true, null, null, true, new('c', 64));
     private async Task<RecoveryRequest> Started(Guid tenantId, DateTime now)

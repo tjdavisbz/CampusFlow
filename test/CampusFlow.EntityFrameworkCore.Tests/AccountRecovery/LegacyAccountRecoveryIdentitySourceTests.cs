@@ -106,12 +106,31 @@ public sealed class LegacyAccountRecoveryIdentitySourceTests
     }
 
     [Fact]
-    public async Task Missing_blocked_or_wrongly_owned_proof_is_not_a_no_question_bypass()
+    public async Task Blocked_or_wrongly_owned_proof_is_not_a_no_question_bypass()
     {
-        var store = new Store(); Assert.Null(await Source(store).VerifyIdentityAsync(Identity()));
+        var store = new Store();
         store.Value = Proof(blocked: true); Assert.Null(await Source(store).VerifyIdentityAsync(Identity()));
         store.Value = new RecoveryVerification(Guid.NewGuid(), Guid.NewGuid(), 43, LegacyUid, 7, "Question?", Hash, false, false, new string('a', 64));
         Assert.Null(await Source(store).VerifyIdentityAsync(Identity()));
+    }
+
+    [Fact]
+    public async Task A_new_current_student_without_a_legacy_record_can_continue_after_full_identity_verification()
+    {
+        var store = new Store(); var source = Source(store);
+        var person = Assert.IsType<RecoveryPerson>(await source.VerifyIdentityAsync(Identity()));
+        Assert.Equal(0, person.LegacyStudentUid);
+        var first = await source.GetQuestionAsync(person);
+        Assert.True(first.SourceAvailable); Assert.True(first.MayContinueWithoutQuestion); Assert.Null(first.Id);
+        Assert.Equal(64, first.SourceFingerprint!.Length);
+        Assert.Equal(first.SourceFingerprint, (await source.GetQuestionAsync(person)).SourceFingerprint);
+        Assert.False(await source.VerifyAnswerAsync(person, 7, "anything"));
+        store.Value = RecoveryVerification.Enroll(Guid.NewGuid(), Guid.NewGuid(), CurrentUid, 1000001, "Synthetic question?", "Synthetic answer");
+        var enrolled = await source.GetQuestionAsync(person);
+        Assert.False(enrolled.MayContinueWithoutQuestion); Assert.Equal(1000001, enrolled.Id);
+        Assert.NotEqual(first.SourceFingerprint, enrolled.SourceFingerprint);
+        Assert.True(await source.VerifyAnswerAsync(person, 1000001, "Synthetic answer"));
+        Assert.True(await source.RevalidatePersonAsync(person));
     }
 
     [Fact]

@@ -62,6 +62,20 @@ public sealed class AccountRecoveryWorkflowTests
     {var f=new Fixture();f.IdentitySource.GetQuestionAsync(f.Person,Arg.Any<CancellationToken>()).Returns(new RecoveryQuestion(source,null,null,allowed));Assert.Equal(RecoveryStep.Identity,(await f.Flow.StartAsync(Identity(),"192.0.2.1")).Step);await f.Directory.DidNotReceive().FindAsync(Arg.Any<string>(),Arg.Any<CancellationToken>());}
     [Fact]public async Task An_explicit_imported_no_question_eligibility_allows_password_step()
     {var f=new Fixture();f.IdentitySource.GetQuestionAsync(f.Person,Arg.Any<CancellationToken>()).Returns(new RecoveryQuestion(true,null,null,true,new string('a',64)));Assert.Equal(RecoveryStep.Password,(await f.Flow.StartAsync(Identity(),"192.0.2.1")).Step);}
+    [Fact] public async Task A_current_student_without_any_legacy_question_skips_the_question_and_can_complete_activation()
+    {
+        var f=new Fixture(); var person=f.Person with { LegacyStudentUid=0 };
+        f.IdentitySource.VerifyIdentityAsync(Arg.Any<AccountRecoveryIdentity>(),Arg.Any<CancellationToken>()).Returns(person);
+        f.IdentitySource.GetQuestionAsync(person,Arg.Any<CancellationToken>()).Returns(new RecoveryQuestion(true,null,null,true,new string('b',64)));
+        f.IdentitySource.RevalidatePersonAsync(person,Arg.Any<CancellationToken>()).Returns(true);
+        var start=await f.Flow.StartAsync(Identity(),"192.0.2.1");
+        Assert.Equal(RecoveryStep.Password,start.Step);Assert.Null(start.Question);
+        Assert.Equal(RecoveryStep.Password,(await f.Flow.ResumeAsync(start.Ticket,"192.0.2.1")).Step);
+        var done=await f.Flow.ResetAsync(start.Ticket,"Synthetic-password-42!","Synthetic-password-42!","192.0.2.1");
+        Assert.Equal(RecoveryStep.Complete,done.Step);
+        await f.IdentitySource.DidNotReceive().VerifyAnswerAsync(Arg.Any<RecoveryPerson>(),Arg.Any<int>(),Arg.Any<string>(),Arg.Any<CancellationToken>());
+        await f.Directory.Received(1).ResetAsync(Arg.Any<RecoveryDirectoryAccount>(),"Synthetic-password-42!",Arg.Any<CancellationToken>());
+    }
     [Theory] [InlineData("disabled")] [InlineData("guest")] [InlineData("privileged")] [InlineData("sync")] [InlineData("differentUpn")]
     public async Task Ineligible_directory_accounts_are_never_bound(string kind)
     {var f=new Fixture();var a=kind switch {"disabled"=>f.Account with{Enabled=false},"guest"=>f.Account with{IsMember=false},"privileged"=>f.Account with{IsPrivileged=true},"sync"=>f.Account with{IsSynchronized=true},_=>f.Account with{UserPrincipalName="other@my.nelson.edu"}};f.Directory.FindAsync(f.Person.UserPrincipalName,Arg.Any<CancellationToken>()).Returns(a);Assert.Equal(RecoveryStep.Unavailable,(await f.Flow.StartAsync(Identity(),"192.0.2.1")).Step);await f.Directory.DidNotReceive().ResetAsync(Arg.Any<RecoveryDirectoryAccount>(),Arg.Any<string>(),Arg.Any<CancellationToken>());}

@@ -116,17 +116,34 @@ public sealed partial class ElementsHousingAssignmentWriter
             // Re-read before writing; retain the entire property/floor/unit/room payload.
             var current=(await HousingDataAsync($"/api/student-life/housing/housing-periods/housing-period-properties/{id}",cancellationToken)).AsObject();
             var selected=changes.Where(x=>current["rooms"]!.AsArray().Any(r=>r?["housingPeriodRoomID"]?.GetValue<int>()==x.RoomId)).ToList();
-            if(!JsonNode.DeepEquals(snapshot,current)||!JsonNode.DeepEquals(body,BuildCapacityUpdate(current,periodId,selected)))throw new InvalidOperationException("Property settings changed before the capacity update.");
+            if(!CapacitySettingsMatch(PropertyPayload(snapshot),PropertyPayload(current))||!CapacitySettingsMatch(body,BuildCapacityUpdate(current,periodId,selected)))throw new HousingPreflightException("capacity-settings-changed");
+            // Recovery may find the exact capacity already saved. Do not send it again.
+            if (CapacitySettingsMatch(body, PropertyPayload(current))) continue;
             using var request=Request(HttpMethod.Post,"/api/student-life/housing/housing-periods/housing-period-properties/save",await GetTokenAsync(cancellationToken));
             request.Content=new StringContent(body.ToJsonString(),Encoding.UTF8,"application/json");
             using var response=await ElementsHousingAuthentication.SendAsync(_configuration,_cache,_client,request,cancellationToken);await ReadAsync(response,cancellationToken);
             var after=(await HousingDataAsync($"/api/student-life/housing/housing-periods/housing-period-properties/{id}",cancellationToken)).AsObject();
-            var expected=(JsonObject)snapshot.DeepClone();
-            foreach(var change in selected)expected["rooms"]!.AsArray().OfType<JsonObject>().Single(x=>ReadInt(x,"housingPeriodRoomID")==change.RoomId)["occupancy"]=change.Capacity;
-            if(ReadInt(after,"housingPeriodID")!=periodId || ReadInt(after,"housingPeriodPropertyID")!=id || !JsonNode.DeepEquals(expected,after))
-                throw new InvalidOperationException("The updated capacity or other property settings could not be verified. Review Elements before retrying.");
+            // Compare the complete writable payload, not GET-only occupancy counters,
+            // timestamps or other derived metadata changed by the vendor save itself.
+            if(ReadInt(after,"housingPeriodID")!=periodId || ReadInt(after,"housingPeriodPropertyID")!=id || !CapacitySettingsMatch(body,PropertyPayload(after)))
+                throw new HousingPreflightException("capacity-unconfirmed");
         }
     }
+    internal static bool CapacitySettingsMatch(JsonObject expected, JsonObject actual)
+    {
+        static JsonObject Ordered(JsonObject source)
+        {
+            var result = (JsonObject)source.DeepClone();
+            foreach (var (name, id) in new[] { ("rooms", "housingPeriodRoomID"), ("floors", "housingPeriodFloorID"), ("units", "housingPeriodUnitID") })
+            {
+                if (result[name] is not JsonArray list) continue;
+                result[name] = new JsonArray(list.OfType<JsonObject>().OrderBy(x => ReadInt(x,id)).Select(x => (JsonNode)x.DeepClone()).ToArray());
+            }
+            return result;
+        }
+        return JsonNode.DeepEquals(Ordered(expected), Ordered(actual));
+    }
+
     internal static JsonObject BuildCapacityUpdate(JsonObject current,int periodId,IReadOnlyList<HousingCapacityChange> changes)
     {
         if(ReadInt(current,"housingPeriodID")!=periodId||ReadInt(current,"housingPeriodPropertyID")<=0)throw new InvalidOperationException("Property period does not match.");
@@ -135,6 +152,7 @@ public sealed partial class ElementsHousingAssignmentWriter
         {
             if(change.Capacity<1||change.Capacity>10)throw new ArgumentException("Elements room capacity must be between 1 and 10.");
             var matches=rooms.OfType<JsonObject>().Where(x=>ReadInt(x,"housingPeriodRoomID")==change.RoomId).ToList();
+            if(matches.Count==1 && ReadInt(matches[0],"occupancy")==change.Capacity)continue;
             if(matches.Count!=1||ReadInt(matches[0],"occupancy")!=change.PreviousCapacity)throw new InvalidOperationException("Room capacity changed since refresh.");
             matches[0]["occupancy"]=change.Capacity;
         }

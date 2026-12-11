@@ -5,6 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.Data;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace CampusFlow.AccountRecovery;
 
@@ -31,6 +33,23 @@ public sealed class RecoveryVerification : AuditedAggregateRoot<Guid>, IMultiTen
         TenantId = tenant; StudentUid = studentUid; LegacyStudentUid = legacyStudentUid;
         QuestionId = questionId; Question = question; AnswerHash = answerHash;
         LegacyNoQuestionAllowed = noQuestionAllowed; IsBlocked = blocked; SourceFingerprint = fingerprint;
+    }
+    [NotMapped] public bool IsPortalEnrollment => this.GetProperty<string>("RecoveryProofOrigin") == "PortalEnrollmentV1" && LegacyStudentUid == 0;
+    public static RecoveryVerification Enroll(Guid id, Guid tenant, int studentUid, int questionId, string question, string answer)
+    {
+        if (id == Guid.Empty || tenant == Guid.Empty || studentUid <= 0) throw new ArgumentException("Invalid verification owner.");
+        var row = new RecoveryVerification { Id = id, TenantId = tenant, StudentUid = studentUid };
+        row.SetProperty("RecoveryProofOrigin", "PortalEnrollmentV1");
+        row.SetQuestion(questionId, question, answer);
+        return row;
+    }
+    public void SetQuestion(int questionId, string question, string answer)
+    {
+        if (IsBlocked || questionId <= 0 || string.IsNullOrWhiteSpace(question) || question.Length > 500)
+            throw new ArgumentException("The verification question cannot be updated.");
+        var hash = RecoveryAnswerHash.Create(answer);
+        QuestionId = questionId; Question = question; AnswerHash = hash; LegacyNoQuestionAllowed = false;
+        SourceFingerprint = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     }
     public override string ToString() => "Imported account verification [redacted]";
 }
@@ -71,4 +90,10 @@ public static class RecoveryAnswerHash
         try { salt = Convert.FromBase64String(parts[2]); hash = Convert.FromBase64String(parts[3]); return salt.Length == 16 && hash.Length == 32; }
         catch (FormatException) { return false; }
     }
+}
+
+public interface IAccountRecoveryQuestionStore
+{
+    Task<bool> SaveAsync(int studentUid, string? expectedFingerprint, int questionId, string question,
+        string currentAnswer, string answer, CancellationToken ct = default);
 }

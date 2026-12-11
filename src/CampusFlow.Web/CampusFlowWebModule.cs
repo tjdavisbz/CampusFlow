@@ -484,6 +484,7 @@ public class CampusFlowWebModule : AbpModule
         app.UseMiddleware<StudentViewContextMiddleware>();
         app.UseMiddleware<FacultyViewContextMiddleware>();
         app.UseMiddleware<SchedulerViewContextMiddleware>();
+        app.UseMiddleware<StudentSecurityQuestionMiddleware>();
         app.UseSwagger();
         app.UseAbpSwaggerUI(options =>
         {

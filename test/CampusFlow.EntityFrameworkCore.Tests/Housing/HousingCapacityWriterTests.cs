@@ -178,7 +178,7 @@ public class HousingCapacityWriterTests
     {
         var handler=new Handler(corruptReadback);var cache=new MemoryCache(new MemoryCacheOptions());cache.Set(ElementsHousingAuthentication.Key(Config()),"test");
         var writer=new ElementsHousingAssignmentWriter(Config(),cache,new HttpClient(handler));
-        if(corruptReadback)await Assert.ThrowsAsync<InvalidOperationException>(()=>writer.UpdateCapacitiesAsync(1,[new(31,10,9)]));
+        if(corruptReadback)await Assert.ThrowsAnyAsync<InvalidOperationException>(()=>writer.UpdateCapacitiesAsync(1,[new(31,10,9)]));
         else await writer.UpdateCapacitiesAsync(1,[new(31,10,9)]);
         Assert.Equal(1,handler.Writes);Assert.Equal(9,handler.Current["rooms"]![0]!["occupancy"]!.GetValue<int>());
     }
@@ -187,9 +187,23 @@ public class HousingCapacityWriterTests
         var handler=new Handler(false);var cache=new MemoryCache(new MemoryCacheOptions());cache.Set(ElementsHousingAuthentication.Key(Config()),"test");var writer=new ElementsHousingAssignmentWriter(Config(),cache,new HttpClient(handler));
         await Assert.ThrowsAsync<InvalidOperationException>(()=>writer.UpdateCapacitiesAsync(1,[new(31,9,8)]));Assert.Equal(0,handler.Writes);
     }
+    [Fact] public async Task Read_only_vendor_metadata_changes_do_not_make_a_successful_capacity_save_fail()
+    {
+        var handler=new Handler(false) { ChangeReadOnlyMetadata = true, ReverseRooms = true };
+        var cache=new MemoryCache(new MemoryCacheOptions());cache.Set(ElementsHousingAuthentication.Key(Config()),"test");
+        await new ElementsHousingAssignmentWriter(Config(),cache,new HttpClient(handler)).UpdateCapacitiesAsync(1,[new(31,10,9)]);
+        Assert.Equal(1,handler.Writes);
+    }
+    [Fact] public async Task Recovery_skips_the_capacity_save_when_the_exact_desired_capacity_is_already_present()
+    {
+        var handler=new Handler(false);handler.Current["rooms"]![0]!["occupancy"]=9;
+        var cache=new MemoryCache(new MemoryCacheOptions());cache.Set(ElementsHousingAuthentication.Key(Config()),"test");
+        await new ElementsHousingAssignmentWriter(Config(),cache,new HttpClient(handler)).UpdateCapacitiesAsync(1,[new(31,10,9)]);
+        Assert.Equal(0,handler.Writes);
+    }
     private sealed class Handler(bool corrupt):HttpMessageHandler
     {
-        public JsonObject Current=Property();public int Writes;
+        public JsonObject Current=Property();public int Writes; public bool ChangeReadOnlyMetadata; public bool ReverseRooms;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
         {
             Assert.Equal("app-elm-nonprod-usc-integrationapi.azurewebsites.net",request.RequestUri!.Host);
@@ -199,6 +213,12 @@ public class HousingCapacityWriterTests
                 var body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject();Assert.Equal(21,body["housingPeriodPropertyID"]!.GetValue<int>());
                 Current["rooms"]![0]!["occupancy"]=body["rooms"]![0]!["occupancy"]!.DeepClone();if(corrupt)Current["rooms"]![1]!["roomRate"]=123;
                 return Reply(new JsonObject{["isSuccess"]=true});
+            }
+            if(ChangeReadOnlyMetadata)Current["lastRefreshedAt"]=Guid.NewGuid().ToString();
+            if(ReverseRooms && Writes>0 && !request.RequestUri.AbsolutePath.Contains("/search/"))
+            {
+                var rooms=Current["rooms"]!.AsArray().Reverse().Select(x=>x!.DeepClone()).ToArray();
+                Current["rooms"]=new JsonArray(rooms);
             }
             JsonNode data=request.RequestUri.AbsolutePath.Contains("/search/")?new JsonArray(new JsonObject{["housingPeriodPropertyID"]=21,["housingPeriodID"]=1}):Current.DeepClone();
             return Reply(new JsonObject{["isSuccess"]=true,["data"]=data});

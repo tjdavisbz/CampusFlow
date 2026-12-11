@@ -41,6 +41,8 @@ public static class HousingApplyFailure
     {
         "billing-review" => "Room changes completed, but housing charges need review. Use Review recovery to check the pending charges before resuming.",
         "rent-setup" => "Elements requires rent setup for the selected room. Review the housing period configuration.",
+        "capacity-settings-changed" => "Room settings changed before the capacity update. Review recovery against the current Elements rooms.",
+        "capacity-unconfirmed" => "A room-capacity update was sent but its saved settings could not be confirmed. Review recovery before another update.",
         "capacity" => "Elements rejected the room capacity. Review the live room and its occupants.",
         "conflict" => "Elements reported a housing conflict. Review its room assignment screen before resuming.",
         "rejected" => "Elements rejected the housing request. Review the housing period and assignment configuration.",
