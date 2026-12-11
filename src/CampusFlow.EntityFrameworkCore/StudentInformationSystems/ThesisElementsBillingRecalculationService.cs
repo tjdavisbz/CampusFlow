@@ -60,14 +60,27 @@ public sealed class ThesisElementsBillingRecalculationService : IStudentInformat
                 _cache.Set(stateKey, cached = new RecalculationState());
             state = cached;
         }
+        SemaphoreSlim integrationGate;
+        lock (_cache)
+        {
+            var key = $"Elements:BillingRecalculationGate:{gateway.Host}:{Setting("TenantHost")}:{Setting("Username")}";
+            if (!_cache.TryGetValue(key, out SemaphoreSlim? existing) || existing is null)
+                _cache.Set(key, existing = new SemaphoreSlim(1,1));
+            integrationGate = existing;
+        }
         await state.Gate.WaitAsync(cancellationToken);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         var token = deadline.Token;
+        var ownsIntegrationGate = false;
         try
         {
             if (state.SubmissionUnconfirmed)
                 throw new InvalidOperationException("The billing recalculation submission is unconfirmed. Student Billing must reconcile it before retrying.");
+            // Avoid overlapping authorization jobs for this integration account.
+            // Never adopt another student's or a bulk job as our refresh.
+            await integrationGate.WaitAsync(token);
+            ownsIntegrationGate = true;
             var bearer = await AuthenticateAsync(integration, token);
             if (state.JobId is null)
             {
@@ -93,6 +106,8 @@ public sealed class ThesisElementsBillingRecalculationService : IStudentInformat
                     // permanently poison this student's next attempt as unknown.
                     if ((int)result.StatusCode is >= 400 and < 500 && result.StatusCode != HttpStatusCode.RequestTimeout)
                         state.SubmissionUnconfirmed = false;
+                    if (result.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.TooManyRequests)
+                        throw new BillRefreshBusyException();
                     throw new InvalidOperationException($"Elements did not confirm the billing job submission (HTTP {(int)result.StatusCode}). Student Billing must reconcile it before retrying.");
                 }
                 var body = JsonNode.Parse(await result.Content.ReadAsStringAsync(token));
@@ -123,9 +138,10 @@ public sealed class ThesisElementsBillingRecalculationService : IStudentInformat
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
+            if (!ownsIntegrationGate) throw new BillRefreshBusyException();
             throw new InvalidOperationException("The billing refresh has not been confirmed. Approval must wait; no additional billing job was submitted.");
         }
-        finally { state.Gate.Release(); }
+        finally { if (ownsIntegrationGate) integrationGate.Release(); state.Gate.Release(); }
     }
 
     private async Task<string> AuthenticateAsync(Uri root, CancellationToken cancellationToken)

@@ -386,6 +386,12 @@ public class BillApprovalModel : CampusFlowPageModel
                 }
             }
         }
+        catch (BillRefreshBusyException)
+        {
+            IsUnavailable = true;
+            UnavailableReason = BillRefreshBusyException.StudentMessage;
+            _logger.LogInformation("Bill review is waiting for the Elements billing service to become available.");
+        }
         catch (Exception exception) when (!HttpContext.RequestAborted.IsCancellationRequested)
         {
             IsUnavailable = true;

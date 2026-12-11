@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Data;
 using System.Linq;
 using System.Net.Mail;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
@@ -48,6 +50,10 @@ public sealed class LegacyAccountRecoveryIdentitySource : IAccountRecoveryIdenti
             var candidate = ReadUniqueIdentity(await _read(connection, command, ct));
             if (candidate is null) return null;
             var proof = await _verifications.GetAsync(candidate.Value.StudentUid, ct);
+            // A successful, unique current identity match is valid for a new student
+            // without a CAMS record. Store failures, blocked and invalid existing proof
+            // still fail closed; an existing question is never bypassed.
+            if (proof is null) return new RecoveryPerson(candidate.Value.StudentUid, 0, candidate.Value.Upn);
             if (!ValidProof(proof, candidate.Value.StudentUid)) return null;
             return new RecoveryPerson(candidate.Value.StudentUid, proof!.LegacyStudentUid, candidate.Value.Upn);
         }
@@ -62,6 +68,8 @@ public sealed class LegacyAccountRecoveryIdentitySource : IAccountRecoveryIdenti
             ct.ThrowIfCancellationRequested();
             if (!TryConnection(out _) || !ValidPerson(person)) return Unavailable();
             var proof = await _verifications.GetAsync(person.StudentUid, ct);
+            if (proof is null && person.LegacyStudentUid == 0)
+                return new RecoveryQuestion(true, null, null, true, NoQuestionFingerprint(person));
             if (!ValidProof(proof, person.StudentUid) || proof!.LegacyStudentUid != person.LegacyStudentUid)
                 return Unavailable();
             return new RecoveryQuestion(true, proof.QuestionId, proof.Question, proof.LegacyNoQuestionAllowed, proof.SourceFingerprint);
@@ -195,11 +203,11 @@ public sealed class LegacyAccountRecoveryIdentitySource : IAccountRecoveryIdenti
     }
 
     private static bool ValidPerson(RecoveryPerson? person) => person is not null && person.StudentUid > 0 &&
-        person.LegacyStudentUid > 0 && NormalizeInstitutionalUpn(person.UserPrincipalName) is not null;
+        person.LegacyStudentUid >= 0 && NormalizeInstitutionalUpn(person.UserPrincipalName) is not null;
 
     private static bool ValidProof(RecoveryVerification? proof, int studentUid)
     {
-        if (proof is null || proof.IsBlocked || proof.StudentUid != studentUid || proof.LegacyStudentUid <= 0 ||
+        if (proof is null || proof.IsBlocked || proof.StudentUid != studentUid || (proof.LegacyStudentUid <= 0 && !proof.IsPortalEnrollment) ||
             proof.TenantId is not Guid tenant || tenant == Guid.Empty || proof.SourceFingerprint.Length != 64 ||
             proof.SourceFingerprint.Any(x => !char.IsAsciiHexDigit(x))) return false;
         return proof.QuestionId.HasValue
@@ -207,6 +215,9 @@ public sealed class LegacyAccountRecoveryIdentitySource : IAccountRecoveryIdenti
               RecoveryAnswerHash.IsValid(proof.AnswerHash) && !proof.LegacyNoQuestionAllowed
             : proof.LegacyNoQuestionAllowed && proof.Question is null && proof.AnswerHash is null;
     }
+
+    private static string NoQuestionFingerprint(RecoveryPerson person) => Convert.ToHexString(SHA256.HashData(
+        Encoding.UTF8.GetBytes($"CampusFlow:CurrentStudentNoQuestion:v1:{person.StudentUid}:{person.UserPrincipalName.ToLowerInvariant()}")));
 
     private static RecoveryQuestion Unavailable() => new(false, null, null, false);
 

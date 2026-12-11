@@ -1,0 +1,42 @@
+@page "/Account/SecurityQuestion"
+@model CampusFlow.Web.Pages.Account.SecurityQuestionModel
+@using Volo.Abp.AspNetCore.Mvc.UI.Layout
+@inject IPageLayout PageLayout
+@{
+    ViewData["Title"] = "Security question";
+    PageLayout.Content.Title = "Security question";
+    PageLayout.Content.MenuItemName = "Student.SecurityQuestion";
+    PageLayout.Content.ShowToolbar = false;
+}
+<section class="card"><div class="card-body">
+    <h1>Security question</h1>
+    @if (Model.Feedback is not null) { <p role="status">@Model.Feedback</p> }
+    @if (Model.Unavailable)
+    {
+        <p>Your security question is unavailable. Contact Nelson IT for help.</p>
+    }
+    else if (!Model.Saved)
+    {
+        <p>@(Model.HasQuestion ? "Update the question used to verify your identity when you forget your password." : "Set up a security question to help verify your identity if you forget your password.")</p>
+        <form method="post" autocomplete="off">
+            <input type="hidden" asp-for="Input.Fingerprint" />
+            <input type="hidden" asp-for="ReturnUrl" />
+            @if (Model.HasQuestion)
+            {
+                <label for="current-answer">@Model.CurrentQuestion</label>
+                <input id="current-answer" name="Input.CurrentAnswer" type="password" class="form-control mb-3" required maxlength="500" autocomplete="off" />
+            }
+            <label for="question">@(Model.HasQuestion ? "New security question" : "Security question")</label>
+            <select id="question" name="Input.QuestionId" class="form-select mb-3" required>
+                <option value="">Choose a question</option>
+                @foreach (var choice in CampusFlow.Web.Pages.Account.SecurityQuestionModel.Choices) { <option value="@choice.Key">@choice.Value</option> }
+            </select>
+            <label for="new-answer">Answer</label>
+            <input id="new-answer" name="Input.Answer" type="password" class="form-control mb-3" required minlength="3" maxlength="500" autocomplete="off" />
+            <label for="confirm-answer">Confirm answer</label>
+            <input id="confirm-answer" name="Input.Confirmation" type="password" class="form-control mb-3" required minlength="3" maxlength="500" autocomplete="off" />
+            <button type="submit" class="btn btn-primary">Save security question</button>
+        </form>
+    }
+    @if (Model.Saved || Model.Unavailable) { <a href="@Model.ContinueUrl" class="btn btn-primary mt-3">Continue to Nelson Portal</a> }
+</div></section>

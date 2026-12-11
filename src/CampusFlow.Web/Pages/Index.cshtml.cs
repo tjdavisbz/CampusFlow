@@ -25,6 +25,8 @@ using CampusFlow.CourseSelections;
 using CampusFlow.Housing;
 using CampusFlow.Announcements;
 using CampusFlow.Web.Bookstores;
+using CampusFlow.AccountRecovery;
+using CampusFlow.Web.AccountRecovery;
 
 namespace CampusFlow.Web.Pages;
 
@@ -56,6 +58,8 @@ public class IndexModel : CampusFlowPageModel
     private readonly IRepository<PortalAnnouncement, Guid> _announcements;
     private readonly ILegacyBillApprovalLookup _legacyApprovals;
     private readonly IBillApprovalCompletionLookup _completion;
+    private readonly StudentRecoveryQuestionAccess? _recoveryQuestionAccess;
+    private readonly IAccountRecoveryVerificationStore? _recoveryVerifications;
 
     public IndexModel(
         ITenantThemeProvider tenantThemeProvider,
@@ -80,7 +84,8 @@ public class IndexModel : CampusFlowPageModel
         IEnumerable<IStudentInformationSystemScheduleLookup> scheduleLookups,
         IConfiguration configuration,
         IRepository<PortalAnnouncement, Guid> announcements,
-        ILegacyBillApprovalLookup legacyApprovals, IBillApprovalCompletionLookup completion, IStudentTermSelection selectedTerm)
+        ILegacyBillApprovalLookup legacyApprovals, IBillApprovalCompletionLookup completion, IStudentTermSelection selectedTerm,
+        StudentRecoveryQuestionAccess? recoveryQuestionAccess = null, IAccountRecoveryVerificationStore? recoveryVerifications = null)
     {
         _tenantThemeProvider = tenantThemeProvider;
         _studentProfileRepository = studentProfileRepository;
@@ -107,6 +112,8 @@ public class IndexModel : CampusFlowPageModel
         _legacyApprovals = legacyApprovals;
         _completion = completion;
         _selectedTerm = selectedTerm;
+        _recoveryQuestionAccess = recoveryQuestionAccess;
+        _recoveryVerifications = recoveryVerifications;
     }
 
     public string? TenantName { get; private set; }
@@ -189,6 +196,23 @@ public class IndexModel : CampusFlowPageModel
             }
         }
 
+        if (profile is not null && _recoveryQuestionAccess is not null && _recoveryVerifications is not null)
+        {
+            // The first successful sign-in can create/link the profile above, after
+            // the request middleware ran. Prompt on this visit as well.
+            try
+            {
+                var uid = await _recoveryQuestionAccess.OwnStudentUidAsync(HttpContext.RequestAborted, profile);
+                if (uid is not null)
+                {
+                    var proof = await _recoveryVerifications.GetAsync(uid.Value, HttpContext.RequestAborted);
+                    if (proof is null || (!proof.IsBlocked && !proof.QuestionId.HasValue))
+                        return LocalRedirect("/Account/SecurityQuestion?returnUrl=%2F");
+                }
+            }
+            catch (Exception exception) when (!HttpContext.RequestAborted.IsCancellationRequested)
+            { _logger.LogWarning("First-sign-in security-question prompt is unavailable ({FailureType}).", exception.GetType().Name); }
+        }
         if (profile is not null)
         {
             HasStudentAccess = true;

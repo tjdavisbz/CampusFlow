@@ -35,7 +35,7 @@ public sealed class RecoveryRequest : AuditedAggregateRoot<Guid>, IMultiTenant
         if (State != "Started" || !Active(now) || !question.SourceAvailable ||
             question.SourceFingerprint is not { Length: 64 } || !question.SourceFingerprint.All(char.IsAsciiHexDigit) ||
             (!question.Id.HasValue && !question.MayContinueWithoutQuestion)) return false;
-        if (person.StudentUid <= 0 || person.LegacyStudentUid <= 0 || account.ObjectId == Guid.Empty ||
+        if (person.StudentUid <= 0 || person.LegacyStudentUid < 0 || account.ObjectId == Guid.Empty ||
             !string.Equals(person.UserPrincipalName, account.UserPrincipalName, StringComparison.OrdinalIgnoreCase)) return false;
         StudentUid = person.StudentUid; LegacyStudentUid = person.LegacyStudentUid; UserPrincipalName = account.UserPrincipalName;
         DirectoryObjectId = account.ObjectId; QuestionId = question.Id; VerificationFingerprint = question.SourceFingerprint;
@@ -63,7 +63,7 @@ public sealed class RecoveryRequest : AuditedAggregateRoot<Guid>, IMultiTenant
             RecoveryPasswordWriteResult.Unknown => "Unknown", _ => "Blocked" };
     }
     public void Reject() { if (State is not ("Applying" or "Complete" or "Unknown")) State = "Blocked"; }
-    public RecoveryPerson? Person => StudentUid is > 0 && LegacyStudentUid is > 0 && UserPrincipalName is not null
+    public RecoveryPerson? Person => StudentUid is > 0 && LegacyStudentUid is >= 0 && UserPrincipalName is not null
         ? new(StudentUid.Value, LegacyStudentUid.Value, UserPrincipalName) : null;
     public override string ToString() => $"Account recovery request: {State} [details redacted]";
 }
