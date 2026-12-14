@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -22,11 +23,12 @@ public sealed class ThesisElementsBillingRecalculationService : IStudentInformat
     private readonly HttpClient _client;
     private readonly TimeSpan _pollInterval;
     private readonly int _maximumPolls;
+    private readonly TimeSpan _requestTimeout;
     public StudentInformationSystemProvider Provider => StudentInformationSystemProvider.ThesisElements;
     public ThesisElementsBillingRecalculationService(IConfiguration configuration, IMemoryCache cache) : this(configuration, cache, SharedClient) { }
     internal ThesisElementsBillingRecalculationService(IConfiguration configuration, IMemoryCache cache, HttpClient client,
-        TimeSpan? pollInterval = null, int maximumPolls = 30)
-    { _configuration = configuration; _cache = cache; _client = client; _pollInterval = pollInterval ?? TimeSpan.FromSeconds(1.5); _maximumPolls = maximumPolls; }
+        TimeSpan? pollInterval = null, int maximumPolls = 30, TimeSpan? requestTimeout = null)
+    { _configuration = configuration; _cache = cache; _client = client; _pollInterval = pollInterval ?? TimeSpan.FromSeconds(1.5); _maximumPolls = maximumPolls; _requestTimeout = requestTimeout ?? TimeSpan.FromSeconds(45); }
 
     private sealed class RecalculationState
     {
@@ -69,8 +71,9 @@ public sealed class ThesisElementsBillingRecalculationService : IStudentInformat
             integrationGate = existing;
         }
         await state.Gate.WaitAsync(cancellationToken);
+        var started = Stopwatch.GetTimestamp();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(45));
+        deadline.CancelAfter(_requestTimeout);
         var token = deadline.Token;
         var ownsIntegrationGate = false;
         try
@@ -98,8 +101,17 @@ public sealed class ThesisElementsBillingRecalculationService : IStudentInformat
                     students = new[] { new { studentUId = student, termId = term, effectiveDate = DateTime.UtcNow, action = "Recalculate", operationId } },
                     checkFinAidLoad = true
                 }), Encoding.UTF8, "application/json");
+                // Do not begin a write if the page has already left. Once submission
+                // starts, finish receiving its job ID even if the browser disconnects.
+                // Keep the original overall time budget; a lost/invalid response still
+                // remains unconfirmed and must never trigger a blind second POST.
+                token.ThrowIfCancellationRequested();
+                var remaining = _requestTimeout - Stopwatch.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero) throw new OperationCanceledException(token);
+                using var submissionDeadline = new CancellationTokenSource(remaining);
+                var submissionToken = submissionDeadline.Token;
                 state.SubmissionUnconfirmed = true;
-                using var result = await _client.SendAsync(request, token);
+                using var result = await _client.SendAsync(request, submissionToken);
                 if (result.StatusCode != HttpStatusCode.Accepted && result.StatusCode != HttpStatusCode.OK)
                 {
                     // An explicit client rejection did not accept a job. Do not
@@ -110,12 +122,14 @@ public sealed class ThesisElementsBillingRecalculationService : IStudentInformat
                         throw new BillRefreshBusyException();
                     throw new InvalidOperationException($"Elements did not confirm the billing job submission (HTTP {(int)result.StatusCode}). Student Billing must reconcile it before retrying.");
                 }
-                var body = JsonNode.Parse(await result.Content.ReadAsStringAsync(token));
+                var body = JsonNode.Parse(await result.Content.ReadAsStringAsync(submissionToken));
                 if (body?["isSuccess"]?.GetValue<bool>() != true || body?["data"]?["backgroundTaskId"]?.GetValue<int>() is not > 0)
                     throw new InvalidOperationException("Elements accepted the billing request without a confirmed job identifier. Approval was stopped.");
                 state.JobId = body["data"]!["backgroundTaskId"]!.GetValue<int>();
                 state.SubmissionUnconfirmed = false;
             }
+            // The next request can resume this exact job after the original page leaves.
+            token.ThrowIfCancellationRequested();
             for (var poll = 0; poll < _maximumPolls; poll++)
             {
                 using var status = Request(HttpMethod.Get, new Uri(gateway, $"api/billing/authorize/jobs/{state.JobId}"), bearer);

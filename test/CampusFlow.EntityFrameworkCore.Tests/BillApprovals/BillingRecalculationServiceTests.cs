@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.IO;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -33,7 +34,9 @@ public class BillingRecalculationServiceTests
         public Queue<string> Polls { get; } = new();
         public bool LoseStartResponse { get; set; }
         public bool Production { get; set; }
-        public TaskCompletionSource? HoldFirstPost, FirstPostEntered;
+        public TaskCompletionSource? HoldFirstPost, FirstPostEntered, HoldChoices, ChoicesEntered, HoldFirstPoll, FirstPollEntered;
+        public TaskCompletionSource? HoldStartBody, StartBodyEntered;
+        public CancellationToken SubmissionToken;
         public int Posts => Calls.Count(x => x.Method == HttpMethod.Post);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -51,25 +54,38 @@ public class BillingRecalculationServiceTests
             Assert.Equal($"https://{tenant}/", request.Headers.Referrer!.AbsoluteUri);
             Assert.Equal("Bearer", request.Headers.Authorization!.Scheme);
             if (request.RequestUri.AbsolutePath.EndsWith("names-select-items"))
+            {
+                if(HoldChoices is not null){ChoicesEntered?.TrySetResult();await HoldChoices.Task.WaitAsync(cancellationToken);}
                 return Response(HttpStatusCode.OK, OfferRecalculate ? "{\"isSuccess\":true,\"data\":{\"authorizeActions\":[{\"uniqueId\":\"Recalculate\"}]}}" : "{\"isSuccess\":true,\"data\":{\"authorizeActions\":[]}}");
+            }
             if (request.RequestUri.AbsolutePath.EndsWith("jobs/active")) return Response(HttpStatusCode.OK, Active);
             if (request.Method == HttpMethod.Post)
             {
                 Assert.Equal("/api/billing/authorize/jobs", request.RequestUri.AbsolutePath);
+                SubmissionToken = cancellationToken;
                 Payload = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
                 if (Posts == 1 && HoldFirstPost is not null)
                 { FirstPostEntered?.TrySetResult(); await HoldFirstPost.Task.WaitAsync(cancellationToken); }
                 if (LoseStartResponse) throw new HttpRequestException("Response lost after submission");
+                if(HoldStartBody is not null)return new(StartStatus){Content=new DeferredContent(StartBody,StartBodyEntered!,HoldStartBody)};
                 return Response(StartStatus, StartBody);
             }
             Assert.Equal("/api/billing/authorize/jobs/1014", request.RequestUri.AbsolutePath);
+            if(HoldFirstPoll is not null){FirstPollEntered?.TrySetResult();await HoldFirstPoll.Task.WaitAsync(cancellationToken);}
             return Response(HttpStatusCode.OK, Polls.Count > 0 ? Polls.Dequeue() : Job());
         }
         private static HttpResponseMessage Response(HttpStatusCode status, string content) =>
             new(status) { Content = new StringContent(content, Encoding.UTF8, "application/json") };
     }
+    private sealed class DeferredContent(string payload,TaskCompletionSource entered,TaskCompletionSource release):HttpContent
+    {
+        protected override bool TryComputeLength(out long length){length=0;return false;}
+        protected override Task SerializeToStreamAsync(Stream stream,TransportContext? context)=>SerializeToStreamAsync(stream,context,CancellationToken.None);
+        protected override async Task SerializeToStreamAsync(Stream stream,TransportContext? context,CancellationToken cancellationToken)
+        {entered.TrySetResult();await release.Task.WaitAsync(cancellationToken);await stream.WriteAsync(Encoding.UTF8.GetBytes(payload),cancellationToken);}
+    }
     private static ThesisElementsBillingRecalculationService Service(Handler handler, bool enabled = true,
-        Dictionary<string, string?>? overrides = null, IMemoryCache? cache = null, int maximumPolls = 2)
+        Dictionary<string, string?>? overrides = null, IMemoryCache? cache = null, int maximumPolls = 2, TimeSpan? requestTimeout = null)
     {
         const string p = "StudentInformationSystems:Providers:ThesisElements:Api:";
         var values = new Dictionary<string, string?>
@@ -83,7 +99,7 @@ public class BillingRecalculationServiceTests
         };
         foreach (var value in overrides ?? []) values[value.Key] = value.Value;
         return new(new ConfigurationBuilder().AddInMemoryCollection(values).Build(), cache ?? new MemoryCache(new MemoryCacheOptions()),
-            new HttpClient(handler), TimeSpan.Zero, maximumPolls);
+            new HttpClient(handler), TimeSpan.Zero, maximumPolls, requestTimeout);
     }
 
     [Theory]
@@ -214,6 +230,72 @@ public class BillingRecalculationServiceTests
         try { Assert.Equal(1,handler.Posts); Assert.False(second.IsCompleted); }
         finally { handler.HoldFirstPost.TrySetResult(); }
         await Task.WhenAll(first,second);Assert.Equal(2,handler.Posts);
+    }
+
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task Leaving_the_page_during_submission_records_the_job_and_a_concurrent_retry_resumes_without_resubmitting(bool production)
+    {
+        var handler=new Handler{Production=production,HoldFirstPost=new(TaskCreationOptions.RunContinuationsAsynchronously),FirstPostEntered=new(TaskCreationOptions.RunContinuationsAsynchronously)};
+        using var cache=new MemoryCache(new MemoryCacheOptions());using var caller=new CancellationTokenSource();
+        var first=Service(handler,cache:cache).RecalculateAsync("10","269",Guid.NewGuid(),caller.Token);
+        await handler.FirstPostEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));Task retry;
+        try
+        {
+            caller.Cancel();Assert.False(handler.SubmissionToken.IsCancellationRequested);Assert.False(first.IsCompleted);
+            retry=Service(handler,cache:cache).RecalculateAsync("10","269",Guid.NewGuid());
+            Assert.False(retry.IsCompleted);Assert.Equal(1,handler.Posts);
+        }
+        finally{handler.HoldFirstPost.TrySetResult();}
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>first);await retry;
+        Assert.Equal(1,handler.Posts);Assert.Single(handler.Calls,c=>c.Path.EndsWith("/1014"));
+    }
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task Leaving_after_response_headers_does_not_discard_the_job_ID_in_a_delayed_body(bool production)
+    {
+        var handler=new Handler{Production=production,HoldStartBody=new(TaskCreationOptions.RunContinuationsAsynchronously),StartBodyEntered=new(TaskCreationOptions.RunContinuationsAsynchronously)};
+        using var cache=new MemoryCache(new MemoryCacheOptions());using var caller=new CancellationTokenSource();
+        var first=Service(handler,cache:cache).RecalculateAsync("10","269",Guid.NewGuid(),caller.Token);
+        await handler.StartBodyEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        try{caller.Cancel();Assert.False(handler.SubmissionToken.IsCancellationRequested);Assert.False(first.IsCompleted);}
+        finally{handler.HoldStartBody.TrySetResult();}
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>first);
+        await Service(handler,cache:cache).RecalculateAsync("10","269",Guid.NewGuid());Assert.Equal(1,handler.Posts);
+    }
+    [Fact]
+    public async Task Cancellation_before_submission_makes_no_write_and_does_not_poison_a_retry()
+    {
+        var handler=new Handler{HoldChoices=new(TaskCreationOptions.RunContinuationsAsynchronously),ChoicesEntered=new(TaskCreationOptions.RunContinuationsAsynchronously)};
+        using var cache=new MemoryCache(new MemoryCacheOptions());using var caller=new CancellationTokenSource();
+        var first=Service(handler,cache:cache).RecalculateAsync("10","269",Guid.NewGuid(),caller.Token);
+        await handler.ChoicesEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));caller.Cancel();
+        try{await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>first);Assert.Equal(0,handler.Posts);}
+        finally{handler.HoldChoices.TrySetResult();}
+        await Service(handler,cache:cache).RecalculateAsync("10","269",Guid.NewGuid());Assert.Equal(1,handler.Posts);
+    }
+    [Fact]
+    public async Task Cancellation_while_polling_retains_the_known_job_for_the_next_page()
+    {
+        var handler=new Handler{HoldFirstPoll=new(TaskCreationOptions.RunContinuationsAsynchronously),FirstPollEntered=new(TaskCreationOptions.RunContinuationsAsynchronously)};
+        using var cache=new MemoryCache(new MemoryCacheOptions());using var caller=new CancellationTokenSource();
+        var first=Service(handler,cache:cache).RecalculateAsync("10","269",Guid.NewGuid(),caller.Token);
+        await handler.FirstPollEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));caller.Cancel();
+        try{await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>first);}
+        finally{handler.HoldFirstPoll.TrySetResult();}
+        await Service(handler,cache:cache).RecalculateAsync("10","269",Guid.NewGuid());Assert.Equal(1,handler.Posts);
+    }
+    [Fact]
+    public async Task An_actual_submission_deadline_still_stops_and_never_blindly_repeats_the_write()
+    {
+        var handler=new Handler{HoldFirstPost=new(TaskCreationOptions.RunContinuationsAsynchronously),FirstPostEntered=new(TaskCreationOptions.RunContinuationsAsynchronously)};
+        using var cache=new MemoryCache(new MemoryCacheOptions());var service=Service(handler,cache:cache,requestTimeout:TimeSpan.FromSeconds(1));
+        var first=service.RecalculateAsync("10","269",Guid.NewGuid());await handler.FirstPostEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(()=>first);
+            var error=await Assert.ThrowsAsync<InvalidOperationException>(()=>service.RecalculateAsync("10","269",Guid.NewGuid()));
+            Assert.Contains("submission is unconfirmed",error.Message);Assert.Equal(1,handler.Posts);
+        }
+        finally{handler.HoldFirstPost.TrySetResult();}
     }
 
     [Fact]
