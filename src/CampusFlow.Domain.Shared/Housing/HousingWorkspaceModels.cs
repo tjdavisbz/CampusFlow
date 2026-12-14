@@ -73,6 +73,13 @@ public class HousingWorkspaceState
     public int VerifiedRoomOperations { get; set; }
     public string? RecoveryJobMessage { get; set; }
     public int RecoveryAssignmentsVerified { get; set; }
+    public int ProgressTotal { get; set; }
+    public int ProgressCompleted { get; set; }
+    public int ProgressPercent { get; set; }
+    public string? CurrentStep { get; set; }
+    public List<HousingWorkFailure> FailedWork { get; set; } = [];
+    public int? SingleSendStudentUid { get; set; }
+    public List<HousingStudentSendResult> StudentSends { get; set; } = [];
     public List<HousingWorkspaceRoom> Rooms { get; set; } = [];
     // Server-owned refresh baseline, retained when an occupant is removed in the draft.
     public List<HousingWorkspaceRoom> BaselineRooms { get; set; } = [];
@@ -90,6 +97,30 @@ public class ApplyHousingDraftInput
     public string Revision { get; set; } = "";
     public string RateRevision { get; set; } = "";
     public bool Confirmed { get; set; }
+    public int? StudentUid { get; set; }
+    public int? RoomId { get; set; }
+    public string? Rate { get; set; }
+    public bool IntentionalSingle { get; set; }
+    public string? Notes { get; set; }
+    public string? SingleReviewVersion { get; set; }
+}
+
+public class HousingSingleSendPreview
+{
+    public string StudentName { get; set; } = "";
+    public string Room { get; set; } = "";
+    public decimal Charges { get; set; }
+    public string ReviewVersion { get; set; } = "";
+}
+
+public class HousingWorkFailure
+{
+    public string WorkKey { get; set; } = "";
+    public string Stage { get; set; } = "";
+    public int? StudentUid { get; set; }
+    public string? StudentName { get; set; }
+    public string Message { get; set; } = "";
+    public string Code { get; set; } = "";
 }
 
 public class HousingRecoveryPreview
@@ -164,3 +195,14 @@ public sealed record HousingBillingRecoveryLine(int StudentUid, string StudentNa
 }
 
 public sealed record HousingRoomRecoveryLine(int StudentUid,string StudentName,string CurrentRoom,string ProposedRoom);
+
+public class HousingStudentSendResult
+{
+    public Guid RunId { get; set; }
+    public int StudentUid { get; set; }
+    public string? StudentName { get; set; }
+    public string Status { get; set; } = "";
+    public string Message { get; set; } = "";
+    public DateTime UpdatedAt { get; set; }
+    public ApplyHousingDraftInput Input { get; set; } = new();
+}

@@ -201,9 +201,19 @@ public class HousingCapacityWriterTests
         await new ElementsHousingAssignmentWriter(Config(),cache,new HttpClient(handler)).UpdateCapacitiesAsync(1,[new(31,10,9)]);
         Assert.Equal(0,handler.Writes);
     }
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task A_lost_save_reply_is_resolved_by_reading_settings_without_repeating_the_post(bool applied)
+    {
+        var handler=new Handler(false){FailWrite=true,SkipWrite=!applied};using var cache=new MemoryCache(new MemoryCacheOptions());
+        cache.Set(ElementsHousingAuthentication.Key(Config()),"test");
+        var writer=new ElementsHousingAssignmentWriter(Config(),cache,new HttpClient(handler));
+        if(applied)await writer.UpdateCapacitiesAsync(1,[new(31,10,9)]);
+        else await Assert.ThrowsAsync<HousingRequestException>(()=>writer.UpdateCapacitiesAsync(1,[new(31,10,9)]));
+        Assert.Equal(1,handler.Writes);Assert.Equal(applied?9:10,handler.Current["rooms"]![0]!["occupancy"]!.GetValue<int>());
+    }
     private sealed class Handler(bool corrupt):HttpMessageHandler
     {
-        public JsonObject Current=Property();public int Writes; public bool ChangeReadOnlyMetadata; public bool ReverseRooms;
+        public JsonObject Current=Property();public int Writes; public bool ChangeReadOnlyMetadata; public bool ReverseRooms;public bool FailWrite;public bool SkipWrite;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
         {
             Assert.Equal("app-elm-nonprod-usc-integrationapi.azurewebsites.net",request.RequestUri!.Host);
@@ -211,7 +221,8 @@ public class HousingCapacityWriterTests
             {
                 Assert.EndsWith("/housing-period-properties/save",request.RequestUri.AbsolutePath);Writes++;
                 var body=JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject();Assert.Equal(21,body["housingPeriodPropertyID"]!.GetValue<int>());
-                Current["rooms"]![0]!["occupancy"]=body["rooms"]![0]!["occupancy"]!.DeepClone();if(corrupt)Current["rooms"]![1]!["roomRate"]=123;
+                if(!SkipWrite)Current["rooms"]![0]!["occupancy"]=body["rooms"]![0]!["occupancy"]!.DeepClone();if(corrupt)Current["rooms"]![1]!["roomRate"]=123;
+                if(FailWrite)return new(HttpStatusCode.ServiceUnavailable);
                 return Reply(new JsonObject{["isSuccess"]=true});
             }
             if(ChangeReadOnlyMetadata)Current["lastRefreshedAt"]=Guid.NewGuid().ToString();

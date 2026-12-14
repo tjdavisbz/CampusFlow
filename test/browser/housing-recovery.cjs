@@ -37,7 +37,7 @@ for(let id=1;id<=113;id++)rooms[(id-1)%20].occupants.push({studentUid:id,name:'T
    }
    if(handler==='RecoveryStatus'){
     polls++;
-    state={...state,applyStatus:'Running',recoveryAvailable:false,recoveryJobId:'dispatch',recoveryJobStatus:'Running',recoveryAssignmentsVerified:3};
+    state={...state,applyStatus:'Running',recoveryAvailable:false,recoveryJobId:'dispatch',recoveryJobStatus:'Running',recoveryAssignmentsVerified:3,progressCompleted:3,progressTotal:10};
     if(mode==='status-failure')return route.fulfill({status:500,json:{error:{message:'Private server detail'}}});
     if(polls===1)return route.fulfill({json:{pending:true,state}});
     if(mode==='progress')await finish;
@@ -62,9 +62,9 @@ for(let id=1;id<=113;id++)rooms[(id-1)%20].occupants.push({studentUid:id,name:'T
     await page.fill('#housing-recovery-reason','Reviewed rooms and batch');await page.check('#housing-recovery-confirmed');
     assert.equal(await page.locator('#housing-resume').isDisabled(),false);
     let confirmation;page.once('dialog',d=>{confirmation=d.message();return d.accept();});await page.click('#housing-resume');
-    assert.match(confirmation,/No billing charges will be added, replaced or deleted/);
+    assert.match(confirmation,/No billing charges will be changed/);
     if(mode==='progress'){
-     await page.waitForFunction(()=>document.querySelector('#housing-message').textContent.includes('3 assignments verified'));
+     await page.waitForFunction(()=>document.querySelector('#housing-message').textContent.includes('3 steps verified'));
      assert.equal(await page.locator('#housing-apply').isDisabled(),true);assert.equal(await page.locator('#housing-workspace').getAttribute('aria-busy'),'true');
      assert.doesNotMatch(await page.locator('#housing-message').innerText(),/Recovery reviewed/);release();
     }

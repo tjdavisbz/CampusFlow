@@ -28,8 +28,8 @@ public partial class HousingApplyTests
             return rooms;
         });
         _billing.ReconcileAsync(10,268,Arg.Any<IReadOnlyList<HousingChargeLine>>(),Arg.Any<IReadOnlyCollection<int>>(),Arg.Any<CancellationToken>()).Returns(_=>throw new InvalidOperationException("Unrecognized imported charge"));
-        var failure=await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input()));
-        Assert.True(HousingApplyProgress.Read(_draft) is not null,failure.Message);
+        var result=await _service.ApplyAssignmentsAsync(Input());
+        Assert.Equal("Needs review",result.ApplyStatus);Assert.Equal(10,Assert.Single(result.FailedWork).StudentUid);
         Assert.Equal("billing-review",HousingApplyProgress.Read(_draft)!.FailureCode);
         _billing.ReviewAsync(Arg.Any<int>(),268,Arg.Any<IReadOnlyList<HousingChargeLine>>(),Arg.Any<IReadOnlyCollection<int>>(),Arg.Any<CancellationToken>()).Returns(call=>new HousingBillingReview(call.ArgAt<int>(0),268,2500m,call.ArgAt<IReadOnlyList<HousingChargeLine>>(2).Sum(x=>x.Amount),"review-"+call.ArgAt<int>(0)));
         var legacy=HousingApplyProgress.Read(_draft)!;legacy.AuthoritativeAssignments=false;legacy.Save(_draft);

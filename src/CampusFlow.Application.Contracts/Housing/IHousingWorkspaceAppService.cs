@@ -9,6 +9,8 @@ public interface IHousingWorkspaceAppService : IApplicationService
     Task<List<HousingPeriodOption>> GetPeriodsAsync();
     Task<HousingPeriodSetup> GetPeriodSetupAsync(int periodId);
     Task<HousingWorkspaceState?> GetAsync(int periodId);
+    Task<HousingWorkspaceState?> GetProgressAsync(int periodId);
+    Task<HousingSingleSendPreview> PreviewStudentAsync(ApplyHousingDraftInput input);
     Task<HousingWorkspaceState> RefreshAsync(int periodId, string? revision);
     Task<HousingWorkspaceState> SaveAsync(HousingWorkspaceState input);
     Task<List<HousingWorkspaceChange>> PreviewAsync(int periodId);

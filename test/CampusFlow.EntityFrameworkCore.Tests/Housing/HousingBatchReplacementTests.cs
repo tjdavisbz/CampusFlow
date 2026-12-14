@@ -44,9 +44,11 @@ public class HousingBatchReplacementTests
         Assert.Equal(Row(2, 268), fixture.Handler.Rows.Single(x => x.TermCalendarId == 268));
         Assert.Contains("DELETE:1", fixture.Handler.Writes);
         Assert.Equal("POST", fixture.Handler.Writes[^1]);
-        // A second complete submission produces exactly one base and one surcharge.
+        // A verified result is retained without deleting/reposting its charges.
+        var writes=fixture.Handler.Writes.Count;
         await fixture.Writer.ReconcileAsync(10, 269, Desired, [137, 243]);
         Assert.Equal(2, fixture.Handler.Rows.Count(x => x.TermCalendarId == 269));
+        Assert.Equal(writes,fixture.Handler.Writes.Count);
     }
 
     [Fact]
@@ -123,10 +125,35 @@ public class HousingBatchReplacementTests
         Assert.Equal(new[]{"DELETE:1","DELETE:2"},fixture.Handler.Writes);
     }
 
+    [Fact]
+    public async Task Correct_CampusFlow_charges_are_not_reposted_but_vendor_generated_rent_is_still_removed()
+    {
+        var desired=Desired.Select((x,i)=>new Entry(10+i,200,i==0?"CFH-269-10-BASE":"CFH-269-10-SINGLE",x.TransactionDocumentId,x.Amount,10,269,x.AccountsReceivableTypeId,x.Description)).ToList();
+        var vendor=Row(2) with {BatchMasterId=201,TermCalendarId=0,AccountsReceivableTypeId=0,Description="Rent Per Person"};
+        using var fixture=new Fixture(desired.Concat(new[]{vendor}),generatedRent:true);
+        await fixture.Writer.ReconcileAsync(10,269,Desired,[137,243]);
+        Assert.Equal(new[]{"DELETE:2"},fixture.Handler.Writes);Assert.Equal(desired,fixture.Handler.Rows);
+    }
+
+    [Fact]
+    public async Task Batch_metadata_is_looked_up_once_per_run_but_refreshes_for_the_next_run()
+    {
+        using var f=new Fixture([]);
+        using(f.Writer.BeginRun())
+        {
+            await f.Writer.ReconcileAsync(10,269,Desired,[137,243]);
+            await f.Writer.ReconcileAsync(10,269,Desired,[137,243]);
+            Assert.Equal(1,f.BatchResolves);Assert.Equal(1,f.GeneratedBatchSearches);
+        }
+        using(f.Writer.BeginRun())await f.Writer.ReconcileAsync(10,269,Desired,[137,243]);
+        Assert.Equal(2,f.BatchResolves);Assert.Equal(2,f.GeneratedBatchSearches);
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly MemoryCache _cache = new(new MemoryCacheOptions());
         private readonly HttpClient _client;
+        internal int BatchResolves,GeneratedBatchSearches;
         internal readonly Handler Handler;
         internal readonly ElementsHousingBillingWriter Writer;
         internal Fixture(IEnumerable<Entry> rows, bool generatedRent = false)
@@ -139,7 +166,7 @@ public class HousingBatchReplacementTests
             _cache.Set(ElementsHousingAuthentication.Key(config), "test-token");
             Handler = new(rows) { FilterBatches = generatedRent }; _client = new(Handler);
             Writer = new(config, _cache, Substitute.For<IElementsHousingAssignmentWriter>(), _client,
-                _ => Task.FromResult(200), (_, _, _) => Task.FromResult<IReadOnlyList<int>>(generatedRent ? [201] : []));
+                _ => {BatchResolves++;return Task.FromResult(200);}, (_, _, _) => {GeneratedBatchSearches++;return Task.FromResult<IReadOnlyList<int>>(generatedRent ? [201] : []);});
         }
         public void Dispose() { _client.Dispose(); _cache.Dispose(); }
     }

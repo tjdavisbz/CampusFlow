@@ -30,7 +30,7 @@ public class HousingRecoveryJobTests : CampusFlowWebTestBase
 {
     private sealed record Fixture(Guid Tenant,Guid User,Guid Draft,string Plan,ClaimsPrincipal Principal,
         RecoverHousingDraftInput Input,HousingRecoveryDispatcher Dispatcher,HousingRecoveryJob Job,IHousingWorkspaceAppService Workspace);
-    private async Task<Fixture> Setup(bool fail=false,bool permission=true,bool billing=false,bool apply=false,bool partial=false)
+    private async Task<Fixture> Setup(bool fail=false,bool permission=true,bool billing=false,bool apply=false,bool partial=false,bool single=false)
     {
         var tenant=GetRequiredService<ICurrentTenant>();var units=GetRequiredService<IUnitOfWorkManager>();
         var actors=GetRequiredService<IRepository<IdentityUser,Guid>>();var drafts=GetRequiredService<IRepository<HousingAssignmentDraft,Guid>>();
@@ -50,7 +50,7 @@ public class HousingRecoveryJobTests : CampusFlowWebTestBase
         using(var unit=units.Begin(requiresNew:true,isTransactional:true))
         {
             draft=new(Guid.NewGuid(),university,2,apply?JsonSerializer.Serialize(rooms.Select(r=>new HousingWorkspaceRoom{Id=r.Id,Name=r.Name,Building=r.Building,Capacity=r.Capacity})):"[]",DateTime.UtcNow);draft.Save(plan);
-            new HousingApplyProgress{RunId=Guid.NewGuid(),Status=apply?"Completed":"Needs review",StartedAt=DateTime.UtcNow.AddHours(-1),FinishedAt=DateTime.UtcNow,BeforeJson=draft.BaselineJson,DesiredJson=plan}.Save(draft);
+            new HousingApplyProgress{RunId=Guid.NewGuid(),Status=single?"Needs review":apply?"Completed":"Needs review",StartedAt=DateTime.UtcNow.AddHours(-1),FinishedAt=DateTime.UtcNow,BeforeJson=draft.BaselineJson,DesiredJson=plan}.Save(draft);
             await drafts.InsertAsync(draft,autoSave:true);await unit.CompleteAsync();
         }
         var input=new RecoverHousingDraftInput{PeriodId=2,Revision=draft.ConcurrencyStamp,RunId=HousingApplyProgress.Read(draft)!.RunId,
@@ -64,8 +64,9 @@ public class HousingRecoveryJobTests : CampusFlowWebTestBase
             if(!apply)Assert.Equal("reviewed-live-snapshot",c.Arg<RecoverHousingDraftInput>().RecoveryRevision);
             using var unit=units.Begin(requiresNew:true,isTransactional:true);var row=await drafts.GetAsync(draft.Id);
             Assert.Equal(row.ConcurrencyStamp,apply?c.Arg<ApplyHousingDraftInput>().Revision:c.Arg<RecoverHousingDraftInput>().Revision);Assert.Equal(plan,row.RoomsJson);
-            var progress=HousingApplyProgress.Read(row)!;progress.Status=fail?"Needs review":"Completed";progress.FinishedAt=DateTime.UtcNow;progress.Save(row);
-            if(!fail)row.Refresh(plan,DateTime.UtcNow);
+            var progress=single?new HousingApplyProgress{RunId=HousingRecoveryDispatch.CurrentExecutionId!.Value,StudentUid=10,StudentName="Test 10"}:HousingApplyProgress.Read(row)!;
+            progress.Status=fail?"Needs review":"Completed";progress.FinishedAt=DateTime.UtcNow;progress.Save(row,single?HousingApplyProgress.SingleKey:"HousingApplyV1");
+            if(!fail&&!single)row.Refresh(plan,DateTime.UtcNow);
             await drafts.UpdateAsync(row,autoSave:true);await unit.CompleteAsync();
             if(fail)throw new UserFriendlyException("Assignment outcome needs review. The saved plan is retained.");
             return new HousingWorkspaceState{Id=row.Id,PeriodId=2,ApplyStatus="Completed",Rooms=rooms};
@@ -151,6 +152,44 @@ public class HousingRecoveryJobTests : CampusFlowWebTestBase
         var f=await Setup(partial:true);using var tenant=GetRequiredService<ICurrentTenant>().Change(f.Tenant,"nelson");using var actor=GetRequiredService<ICurrentPrincipalAccessor>().Change(f.Principal);
         var ticket=await f.Dispatcher.QueueAsync(f.Input);await f.Job.ExecuteAsync(await StoredArgs(ticket.JobId));
         await f.Workspace.Received(1).ResumePartialAssignmentsAsync(Arg.Any<RecoverHousingDraftInput>());await f.Workspace.DidNotReceiveWithAnyArgs().ResumeCommuterAssignmentsAsync(default!);Assert.Equal("Completed",HousingRecoveryDispatch.Read(await Draft(f))!.Status);
+    }
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task Individual_send_survives_the_request_and_preserves_the_failed_bulk_plan_without_replay(bool fail)
+    {
+        var f=await Setup(apply:true,single:true,fail:fail);using var tenant=GetRequiredService<ICurrentTenant>().Change(f.Tenant,"nelson");using var actor=GetRequiredService<ICurrentPrincipalAccessor>().Change(f.Principal);
+        var input=new ApplyHousingDraftInput{PeriodId=2,Revision=f.Input.Revision,Confirmed=true,StudentUid=10,RoomId=2,Rate="Standard",Notes="Only this student",SingleReviewVersion="reviewed"};
+        var ticket=await f.Dispatcher.QueueApplyAsync(input);Assert.Equal("single",ticket.Mode);
+        var args=await StoredArgs(ticket.JobId);Assert.Equal(10,args.ApplyInput!.StudentUid);Assert.Equal("Only this student",args.ApplyInput.Notes);
+        await Assert.ThrowsAsync<UserFriendlyException>(()=>f.Dispatcher.QueueApplyAsync(input));
+        await f.Job.ExecuteAsync(args);await f.Job.ExecuteAsync(await StoredArgs(ticket.JobId));
+        var row=await Draft(f);Assert.Equal(f.Plan,row.RoomsJson);Assert.Equal("Needs review",HousingApplyProgress.Read(row)!.Status);
+        var result=Assert.Single(HousingSingleSendHistory.Read(row));Assert.Equal(fail?"Failed":"Completed",result.Status);Assert.Equal(10,result.StudentUid);Assert.Equal("Test 10",result.StudentName);
+        await f.Workspace.Received(1).ApplyAssignmentsAsync(Arg.Is<ApplyHousingDraftInput>(x=>x.StudentUid==10));
+        await f.Workspace.DidNotReceiveWithAnyArgs().SaveAsync(default!);await f.Workspace.DidNotReceiveWithAnyArgs().RefreshAsync(default,default);
+    }
+    [Fact]
+    public async Task Permission_failure_before_a_single_send_does_not_reuse_another_students_name()
+    {
+        var f=await Setup(apply:true,single:true,permission:false);using var tenant=GetRequiredService<ICurrentTenant>().Change(f.Tenant,"nelson");using var actor=GetRequiredService<ICurrentPrincipalAccessor>().Change(f.Principal);
+        using(var unit=GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew:true,isTransactional:true))
+        {
+            var repo=GetRequiredService<IRepository<HousingAssignmentDraft,Guid>>();var draft=await repo.GetAsync(f.Draft);
+            new HousingApplyProgress{RunId=Guid.NewGuid(),StudentUid=99,StudentName="Previous student",Status="Completed"}.Save(draft,HousingApplyProgress.SingleKey);
+            await repo.UpdateAsync(draft,autoSave:true);await unit.CompleteAsync();
+        }
+        var current=await Draft(f);
+        var ticket=await f.Dispatcher.QueueApplyAsync(new(){PeriodId=2,Revision=current.ConcurrencyStamp,Confirmed=true,StudentUid=10,RoomId=2,SingleReviewVersion="reviewed"});
+        await f.Job.ExecuteAsync(await StoredArgs(ticket.JobId));
+        var result=Assert.Single(HousingSingleSendHistory.Read(await Draft(f)));Assert.Equal(10,result.StudentUid);Assert.Null(result.StudentName);
+        await f.Workspace.DidNotReceiveWithAnyArgs().ApplyAssignmentsAsync(default!);
+    }
+    [Fact]
+    public async Task A_completed_pass_with_individual_failures_is_reported_as_retryable_failure_not_success()
+    {
+        var f=await Setup(apply:true);using var tenant=GetRequiredService<ICurrentTenant>().Change(f.Tenant,"nelson");using var actor=GetRequiredService<ICurrentPrincipalAccessor>().Change(f.Principal);
+        f.Workspace.ApplyAssignmentsAsync(Arg.Any<ApplyHousingDraftInput>()).Returns(new HousingWorkspaceState{ApplyStatus="Running",FailedWork=[new(){StudentUid=10,Stage="Assigning room",Code="unavailable"}]});
+        var ticket=await f.Dispatcher.QueueApplyAsync(new(){PeriodId=2,Revision=f.Input.Revision,Confirmed=true});await f.Job.ExecuteAsync(await StoredArgs(ticket.JobId));
+        var result=HousingRecoveryDispatch.Read(await Draft(f))!;Assert.Equal("Failed",result.Status);Assert.Contains("1 housing step",result.Message);Assert.Equal(f.Plan,(await Draft(f)).RoomsJson);
     }
     [Fact]public void Production_dependency_registration_includes_the_dispatcher_worker_and_actor_factory()
     {

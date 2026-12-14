@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,6 +8,7 @@ namespace CampusFlow.StudentInformationSystems;
 
 public interface IElementsHousingBillingWriter
 {
+    IDisposable BeginRun();
     Task VerifyCanReconcileAsync(int studentUid, int termCalendarId,
         IReadOnlyCollection<int> housingDocumentIds, CancellationToken cancellationToken = default);
     Task<HousingBillingReview> ReviewAsync(int studentUid, int termCalendarId,

@@ -23,6 +23,6 @@ public static class HousingAuthoritativeRecovery
         bool AtTarget(int id) => target.TryGetValue(id,out var wanted) && live.TryGetValue(id,out var rows) &&
             rows.Length == 1 && rows[0].Room == wanted.Room;
         var assignments = changed.Where(id => target.ContainsKey(id) && !AtTarget(id)).ToList();
-        return new(changed, changed.Where(id => assignments.Contains(id) || live.ContainsKey(id) && !AtTarget(id)).ToList(), assignments);
+        return new(changed, changed.Where(id => live.ContainsKey(id) && !AtTarget(id)).ToList(), assignments);
     }
 }

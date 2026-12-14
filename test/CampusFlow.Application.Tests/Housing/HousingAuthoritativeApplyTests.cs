@@ -61,7 +61,7 @@ public partial class HousingApplyTests
     {
         Desired(r=>{r[1].Occupants.Add(new(){StudentUid=10,Name="First",Rate="Standard"});r[2].Occupants.Add(new(){StudentUid=11,Name="Second",Rate="Standard"});});
         _writer.FailAtStudent=11;
-        await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input(false)));
+        Assert.Single((await _service.ApplyAssignmentsAsync(Input(false))).FailedWork);
         Assert.True(HousingApplyProgress.Read(_draft)!.AuthoritativeAssignments);
         var desired=_draft.RoomsJson;
         _writer.FailAtStudent=null;_writer.Assigned[10]=("Bridges Hall","101");

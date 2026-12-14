@@ -22,6 +22,7 @@ public partial class HousingApplyTests
 {
     private readonly Guid _tenant=Guid.NewGuid();
     private readonly HousingAssignmentDraft _draft;
+    private readonly IStudentInformationSystemStudentLookup _students=Substitute.For<IStudentInformationSystemStudentLookup>();
     private readonly IElementsHousingReader _reader=Substitute.For<IElementsHousingReader>();
     private readonly IElementsHousingBillingWriter _billing=Substitute.For<IElementsHousingBillingWriter>();
     private readonly IRepository<HousingRateSchedule,Guid> _rates=Substitute.For<IRepository<HousingRateSchedule,Guid>>();
@@ -38,13 +39,13 @@ public partial class HousingApplyTests
         _rates.FindAsync(Arg.Any<Expression<Func<HousingRateSchedule,bool>>>(),Arg.Any<bool>(),Arg.Any<CancellationToken>()).Returns(_schedule);
         _reader.GetRoomsAsync(1,Arg.Any<CancellationToken>()).Returns(_before);
         _reader.GetPricingAsync(1,Arg.Any<CancellationToken>()).Returns(new HousingPricingContext(268,[new("Bridges/Teeter",137,2500)],243));
-        var students=Substitute.For<IStudentInformationSystemStudentLookup>();students.Provider.Returns(StudentInformationSystemProvider.ThesisElements);
+        _students.Provider.Returns(StudentInformationSystemProvider.ThesisElements);
         var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["Housing:EnableNonProductionWrites"]="true"}).Build();
         var lazy=Substitute.For<IAbpLazyServiceProvider>();var tenant=Substitute.For<ICurrentTenant>();tenant.Id.Returns(_tenant);lazy.LazyGetRequiredService<ICurrentTenant>().Returns(tenant);
         var clock=Substitute.For<IClock>();clock.Now.Returns(now);lazy.LazyGetRequiredService<IClock>().Returns(clock);
         var user=Substitute.For<ICurrentUser>();user.Id.Returns(Guid.NewGuid());lazy.LazyGetRequiredService<ICurrentUser>().Returns(user);
-        _writer=new(()=>HousingApplyProgress.Read(_draft));
-        _service=new(drafts,_rates,_reader,_writer,_billing,config,Substitute.For<IUnitOfWorkManager>(),[students]){LazyServiceProvider=lazy};
+        _writer=new(()=>HousingRecoveryDispatch.Read(_draft)?.Mode=="single"?HousingApplyProgress.Read(_draft,HousingApplyProgress.SingleKey):HousingApplyProgress.Read(_draft));
+        _service=new(drafts,_rates,_reader,_writer,_billing,config,Substitute.For<IUnitOfWorkManager>(),[_students]){LazyServiceProvider=lazy};
     }
     [Fact] public async Task Period_setup_is_read_only_and_does_not_require_or_change_a_draft()
     {
@@ -99,7 +100,7 @@ public partial class HousingApplyTests
     [Fact]public async Task Failure_is_recorded_before_any_retry_can_occur()
     {
         Desired(x=>x[0].Occupants.Add(new(){StudentUid=10,Rate="Standard"}));_writer.Fail=true;
-        await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input()));
+        Assert.Equal("Needs review",(await _service.ApplyAssignmentsAsync(Input())).ApplyStatus);
         var progress=HousingApplyProgress.Read(_draft)!;Assert.Equal("Needs review",progress.Status);Assert.Contains(progress.Operations,x=>x=="Starting room assignment for 10");
         await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input()));Assert.Single(_writer.Calls);
         await _billing.DidNotReceiveWithAnyArgs().ReconcileAsync(default,default,default!,default!);
@@ -107,7 +108,7 @@ public partial class HousingApplyTests
     [Fact]public async Task A_success_envelope_without_a_confirmed_room_never_reaches_billing()
     {
         Desired(x=>x[1].Occupants.Add(new(){StudentUid=10,Rate="Standard"}));_writer.SuppressAssignment=true;
-        await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input(false)));
+        Assert.Equal("Needs review",(await _service.ApplyAssignmentsAsync(Input(false))).ApplyStatus);
         Assert.Equal("Needs review",HousingApplyProgress.Read(_draft)!.Status);
         await _billing.DidNotReceiveWithAnyArgs().ReconcileAsync(default,default,default!,default!);
     }
@@ -134,8 +135,8 @@ public partial class HousingApplyTests
         _before[0].Occupants.Add(new(){StudentUid=11,Name="Migrated resident",Rate="Unreviewed"});
         _draft.Refresh(JsonSerializer.Serialize(_before),DateTime.UtcNow);Desired(x=>x[0].Occupants.Clear());
         var result=await _service.ApplyAssignmentsAsync(Input(false));
-        Assert.Equal("Completed",result.ApplyStatus);Assert.Equal(new[]{11},_writer.ClearedStudents);
-        await _reader.DidNotReceiveWithAnyArgs().GetRoomsAsync(default,default);
+        Assert.Equal("Completed",result.ApplyStatus);Assert.Empty(_writer.ClearedStudents);
+        await _reader.Received(1).GetRoomsAsync(1,Arg.Any<CancellationToken>());
         await _billing.Received(1).ReconcileAsync(11,268,Arg.Is<IReadOnlyList<HousingChargeLine>>(x=>x.Count==0),Arg.Any<IReadOnlyCollection<int>>(),Arg.Any<CancellationToken>());
     }
     private void SavedCommuterBatch()
@@ -159,10 +160,10 @@ public partial class HousingApplyTests
     [Fact]public async Task Partial_failure_preserves_all_113_draft_entries_and_blocks_a_blind_retry()
     {
         SavedCommuterBatch();_writer.FailAtStudent=60;var desired=_draft.RoomsJson;var baseline=_draft.BaselineJson;
-        await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input(false)));
+        var result=await _service.ApplyAssignmentsAsync(Input(false));Assert.Single(result.FailedWork);
         Assert.Equal(desired,_draft.RoomsJson);Assert.Equal(baseline,_draft.BaselineJson);Assert.Equal(113,JsonSerializer.Deserialize<List<HousingWorkspaceRoom>>(_draft.RoomsJson)!.Sum(x=>x.Occupants.Count));
-        Assert.Equal("Needs review",HousingApplyProgress.Read(_draft)!.Status);Assert.Equal(60,_writer.Calls.Count(x=>x=="assign"));
-        await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input(false)));Assert.Equal(60,_writer.Calls.Count(x=>x=="assign"));
+        Assert.Equal("Needs review",HousingApplyProgress.Read(_draft)!.Status);Assert.Equal(113,_writer.Calls.Count(x=>x=="assign"));
+        await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input(false)));Assert.Equal(113,_writer.Calls.Count(x=>x=="assign"));
     }
 
     private void ReplicaTracksWriter() => _reader.GetRoomsAsync(1,Arg.Any<CancellationToken>()).Returns(_ =>
@@ -174,11 +175,14 @@ public partial class HousingApplyTests
     });
     private async Task<HousingRecoveryPreview> FailedCommuterRun()
     {
-        SavedCommuterBatch();_writer.FailAtStudent=2;
-        await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input(false)));
-        // Existing deployed runs predate authoritative replacement and retain their
-        // original recovery protocol; these fixtures exercise that compatibility.
-        var legacy=HousingApplyProgress.Read(_draft)!;legacy.AuthoritativeAssignments=false;legacy.Save(_draft);
+        SavedCommuterBatch();
+        // Persist the shape of a legacy fail-fast run, so recovery compatibility is tested independently of today's executor.
+        var legacy=new HousingApplyProgress{RunId=Guid.NewGuid(),StartedAt=new DateTime(2026,11,5,12,0,0,DateTimeKind.Utc),
+            BeforeJson=_draft.BaselineJson,DesiredJson=_draft.RoomsJson};legacy.Save(_draft);
+        legacy.Record("Starting room assignment for 1");legacy.Save(_draft);await _writer.AssignAsync(1,1,1);
+        legacy.Record("Room assignment verified for 1");legacy.Record("Starting room assignment for 2");legacy.Save(_draft);
+        _writer.FailAtStudent=2;await Assert.ThrowsAsync<InvalidOperationException>(()=>_writer.AssignAsync(2,1,2));
+        legacy.Fail(new InvalidOperationException());legacy.Status="Needs review";legacy.FinishedAt=legacy.StartedAt;legacy.Save(_draft);
         ReplicaTracksWriter();_writer.FailAtStudent=null;
         return await _service.PreviewRecoveryAsync(1);
     }
@@ -187,12 +191,12 @@ public partial class HousingApplyTests
     [Fact] public async Task Authoritative_recovery_preview_skips_completed_rooms_and_all_per_student_billing_reads()
     {
         SavedCommuterBatch();_writer.FailAtStudent=2;
-        await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input(false)));
+        Assert.Equal("Needs review",(await _service.ApplyAssignmentsAsync(Input(false))).ApplyStatus);
         ReplicaTracksWriter();_writer.FailAtStudent=null;_billing.ClearReceivedCalls();_writer.Calls.Clear();
         var desired=_draft.RoomsJson;
         var preview=await _service.PreviewRecoveryAsync(1);
         Assert.True(HousingApplyProgress.Read(_draft)!.AuthoritativeAssignments);
-        Assert.Equal(113,preview.SavedAssignments);Assert.Equal(1,preview.AlreadyAssigned);Assert.Equal(112,preview.RemainingAssignments);
+        Assert.Equal(113,preview.SavedAssignments);Assert.Equal(112,preview.AlreadyAssigned);Assert.Equal(1,preview.RemainingAssignments);
         Assert.Equal(113,preview.BillingChanges.Count);Assert.All(preview.BillingChanges,line=>Assert.False(line.CurrentAmountVerified));
         Assert.Empty(_billing.ReceivedCalls());Assert.Empty(_writer.Calls);Assert.Equal(desired,_draft.RoomsJson);
     }
@@ -317,7 +321,7 @@ public partial class HousingApplyTests
     {
         Desired(x=>x[1].Occupants.Add(new(){StudentUid=10,Rate="Standard"}));var plan=_draft.RoomsJson;
         _billing.ReconcileAsync(Arg.Any<int>(),Arg.Any<int>(),Arg.Any<IReadOnlyList<HousingChargeLine>>(),Arg.Any<IReadOnlyCollection<int>>(),Arg.Any<CancellationToken>()).Returns(Task.FromException(new InvalidOperationException("Billing temporarily unavailable")));
-        await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(Input(false)));
+        Assert.Equal("Needs review",(await _service.ApplyAssignmentsAsync(Input(false))).ApplyStatus);
         Assert.Equal("Needs review",HousingApplyProgress.Read(_draft)!.Status);
         Assert.Contains("Room assignment verified for 10",HousingApplyProgress.Read(_draft)!.Operations);
         Assert.Equal(plan,_draft.RoomsJson);

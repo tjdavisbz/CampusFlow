@@ -27,6 +27,14 @@
         }
     </div>
     <p id="housing-summary"></p>
+    <section id="housing-progress" class="housing-send-progress" hidden aria-labelledby="housing-progress-title">
+        <h2 id="housing-progress-title">Sending housing work</h2>
+        <progress id="housing-progress-bar" max="100" aria-label="Verified housing work"></progress>
+        <p id="housing-progress-counts" role="status" aria-live="polite"></p>
+        <p id="housing-progress-stage"></p>
+        <ul id="housing-progress-failures"></ul>
+        <button id="housing-retry-remaining" class="btn btn-outline-primary" type="button" hidden>Review and retry remaining work</button>
+    </section>
     @if (Model.CanApplyToElements)
     {
         <section id="housing-recovery" class="alert alert-warning" hidden aria-labelledby="housing-recovery-title">

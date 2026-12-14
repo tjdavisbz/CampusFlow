@@ -183,6 +183,7 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
 
     private async Task<HousingWorkspaceState> ApplyCoreAsync(ApplyHousingDraftInput input, RecoverHousingDraftInput? recovery)
     {
+        if (input.StudentUid.HasValue) return await SendSingleStudentAsync(input);
         using var preparation=_unitOfWorkManager.Begin(requiresNew:true,isTransactional:false);
         if (!input.Confirmed) throw new UserFriendlyException("Review and confirm the Elements changes before applying them.");
         _writer.EnsureWriteEnabled();
@@ -270,9 +271,17 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
             }
         }
 
+        var sqlAlreadyCorrect=new HashSet<int>();var sqlDuplicateStudents=new HashSet<int>();
         if (authoritative)
         {
-            await ValidateTargetRoomLimitsAsync(input.PeriodId, after, changedIds, capacityChanges);
+            // One SQL roster comparison per run, shared with capacity planning. The
+            // reporting copy can lag, so finalize each delta against live state below.
+            var snapshot=recoveryCurrent??await _elements.GetRoomsAsync(input.PeriodId);
+            var sqlPlan=HousingAuthoritativeRecovery.Review(before,after,snapshot);
+            sqlAlreadyCorrect=changedIds.Except(sqlPlan.Removals.Union(sqlPlan.Assignments)).ToHashSet();
+            sqlDuplicateStudents=snapshot.SelectMany(r=>r.Occupants).GroupBy(o=>o.StudentUid).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet();
+            roomRemovalIds=changedIds;roomWriteIds=changedIds.Where(newAssignments.ContainsKey).ToList();
+            await ValidateTargetRoomLimitsAsync(input.PeriodId,after,changedIds,capacityChanges,snapshot);
         }
         else
         {
@@ -328,7 +337,10 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
                 (needsRates && (await SavedRatesAsync(input.PeriodId,pricing.TermCalendarId)).Revision!=input.RateRevision))
                 throw new UserFriendlyException("The housing draft or fees changed. Review again.");
             new HousingApplyProgress{AuthoritativeAssignments=authoritative,RunId=run,StartedAt=Clock.Now,UserId=CurrentUser.Id,BeforeJson=latest.BaselineJson,DesiredJson=latest.RoomsJson,
-                RecoveryOfRunId=recovery?.RunId,RecoveryMode=recovery?.Mode,ReviewReason=recovery?.Reason.Trim()}.Save(latest);
+                RecoveryOfRunId=recovery?.RunId,RecoveryMode=recovery?.Mode,ReviewReason=recovery?.Reason.Trim(),
+                PlannedWorkKeys=roomRemovalIds.Select(id=>"remove:"+id).Concat(roomWriteIds.Where(newAssignments.ContainsKey).Select(id=>"assign:"+id))
+                    .Concat(changedIds.Select(id=>"bill:"+id)).Concat(capacityChanges.Any(x=>x.Capacity>x.PreviousCapacity)?new[]{"capacity:increase"}:Array.Empty<string>())
+                    .Concat(capacityChanges.Any(x=>x.Capacity<x.PreviousCapacity)?new[]{"capacity:decrease"}:Array.Empty<string>()).Distinct().ToList()}.Save(latest);
             await _drafts.UpdateAsync(latest,autoSave:true);await claim.CompleteAsync();
         }
         async Task Record(string operation)
@@ -337,77 +349,118 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
             var latest=await Find(input.PeriodId)??throw new InvalidOperationException("The apply draft disappeared.");
             var progress=HousingApplyProgress.Read(latest);
             if(progress?.RunId!=run||progress.Status!="Running")throw new InvalidOperationException("Housing apply ownership changed.");
-            progress.Operations.Add(operation);progress.UpdatedAt=Clock.Now;progress.Save(latest);await _drafts.UpdateAsync(latest,autoSave:true);await unit.CompleteAsync();
+            progress.Record(operation);progress.UpdatedAt=Clock.Now;progress.Save(latest);await _drafts.UpdateAsync(latest,autoSave:true);await unit.CompleteAsync();
+        }
+        var failedStudents=new HashSet<int>();var roomsAlreadyCorrect=new HashSet<int>();
+        async Task<bool> TryStudent(int studentUid,Func<Task> action)
+        {
+            try { await action();return true; }
+            catch(Exception error) when(error is InvalidOperationException or System.Net.Http.HttpRequestException or TimeoutException)
+            {
+                // Older reviewed protocols retain their original stop-and-review behavior.
+                if(!authoritative)throw;
+                using var unit=_unitOfWorkManager.Begin(requiresNew:true,isTransactional:true);
+                var latest=await Find(input.PeriodId)??throw new InvalidOperationException("The apply draft disappeared.");
+                var progress=HousingApplyProgress.Read(latest);
+                if(progress?.RunId!=run||progress.Status!="Running")throw new InvalidOperationException("Housing apply ownership changed.");
+                progress.Fail(error);progress.UpdatedAt=Clock.Now;progress.Save(latest);
+                await _drafts.UpdateAsync(latest,autoSave:true);await unit.CompleteAsync();
+                failedStudents.Add(studentUid);return false;
+            }
         }
         try
         {
-            // Expand capacities before assignment; shrink only after students have been removed.
+            // Shared capacity changes must be confirmed before dependent room assignments.
             var increases=capacityChanges.Where(x=>x.Capacity>x.PreviousCapacity).ToList();
             if(increases.Count>0){await Record("Starting capacity increases");await _writer.UpdateCapacitiesAsync(input.PeriodId,increases);await Record("Capacity increases verified");}
-            foreach(var id in roomRemovalIds.Where(id => authoritative || oldAssignments.ContainsKey(id)))
+            foreach(var id in roomRemovalIds.Where(id => authoritative || oldAssignments.ContainsKey(id)).OrderByDescending(sqlAlreadyCorrect.Contains))
             {
+                if(authoritative)
+                {
+                    await Record($"Starting current room check for {id}");
+                    (string Building,string Room)? actual=null;
+                    if(!await TryStudent(id,async ()=>{actual=await _writer.GetEffectiveAssignedRoomAsync(id,input.PeriodId);}))continue;
+                    if(actual is not null&&newAssignments.TryGetValue(id,out var wanted)&&SameRoom(actual.Value,wanted.room)&&!sqlDuplicateStudents.Contains(id))
+                    {roomsAlreadyCorrect.Add(id);await Record($"Existing room retained for {id}");continue;}
+                    if(actual is null&&!sqlDuplicateStudents.Contains(id))
+                    {await Record($"Previous room already absent for {id}");continue;}
+                }
                 await Record($"Starting room removal for {id}");
-                if (authoritative) await _writer.ClearAssignmentsAsync(id,input.PeriodId);
-                else await _writer.DeallocateAsync(id,input.PeriodId,oldAssignments[id].room.Id);
-                if(await _writer.GetEffectiveAssignedRoomAsync(id,input.PeriodId) is not null)throw new InvalidOperationException("Room removal was not confirmed.");
-                await Record($"Room removal verified for {id}");
+                if(await TryStudent(id,async ()=>
+                {
+                    if(authoritative)await _writer.ClearAssignmentsAsync(id,input.PeriodId);
+                    else await _writer.DeallocateAsync(id,input.PeriodId,oldAssignments[id].room.Id);
+                    if(await _writer.GetEffectiveAssignedRoomAsync(id,input.PeriodId) is not null)
+                        throw new InvalidOperationException("Room removal was not confirmed.");
+                }))await Record($"Room removal verified for {id}");
             }
             var decreases=capacityChanges.Where(x=>x.Capacity<x.PreviousCapacity).ToList();
             if(decreases.Count>0){await Record("Starting capacity decreases");await _writer.UpdateCapacitiesAsync(input.PeriodId,decreases);await Record("Capacity decreases verified");}
-            foreach(var id in roomWriteIds.Where(newAssignments.ContainsKey))
+            foreach(var id in roomWriteIds.Where(id=>newAssignments.ContainsKey(id)&&!failedStudents.Contains(id)&&!roomsAlreadyCorrect.Contains(id)))
             {
-                foreach (var historical in recoveryHistorical.Where(x => x.StudentUid == id))
+                foreach(var historical in recoveryHistorical.Where(x=>x.StudentUid==id))
                 {
                     await Record($"Starting historical room deallocation for {id}, deleted room {historical.PeriodRoomId}");
                     await _writer.ClearHistoricalAssignmentAsync(historical);
                     await Record($"Historical room deallocation acknowledged for {id}, deleted room {historical.PeriodRoomId}");
                 }
-                await Record($"Starting room assignment for {id}");var room=newAssignments[id].room;await _writer.AssignAsync(id,input.PeriodId,room.Id);
-                var confirmed=await _writer.GetEffectiveAssignedRoomAsync(id,input.PeriodId);
-                if(confirmed is null||!SameRoom(confirmed.Value,room))throw new InvalidOperationException("New room assignment was not confirmed.");
-                await Record($"Room assignment verified for {id}");
-            }
-            foreach(var id in changedIds)
-            {
-                if (recovery is not null && !billingRecovery)
+                await Record($"Starting room assignment for {id}");
+                if(await TryStudent(id,async ()=>
                 {
-                    var assigned = await _writer.GetEffectiveAssignedRoomAsync(id, input.PeriodId);
-                    if (assigned is null || !SameRoom(assigned.Value, newAssignments[id].room))
-                        throw new InvalidOperationException("The recovered commuter assignment changed before charge reconciliation.");
-                    await Record($"Existing billing preserved for {id}; zero-charge commuter recovery");
+                    var room=newAssignments[id].room;await _writer.AssignAsync(id,input.PeriodId,room.Id);
+                    var confirmed=await _writer.GetEffectiveAssignedRoomAsync(id,input.PeriodId);
+                    if(confirmed is null||!SameRoom(confirmed.Value,room))throw new InvalidOperationException("New room assignment was not confirmed.");
+                }))await Record($"Room assignment verified for {id}");
+            }
+            using var billingRun=(recovery is not null&&!billingRecovery)||changedIds.All(failedStudents.Contains)?null:_billingWriter.BeginRun();
+            foreach(var id in changedIds.Where(id=>!failedStudents.Contains(id)))
+            {
+                await Record($"Starting charge reconciliation for {id}");
+                if(recovery is not null && !billingRecovery)
+                {
+                    if(await TryStudent(id,async ()=>
+                    {
+                        var assigned=await _writer.GetEffectiveAssignedRoomAsync(id,input.PeriodId);
+                        if(assigned is null||!SameRoom(assigned.Value,newAssignments[id].room))
+                            throw new InvalidOperationException("The recovered commuter assignment changed before charge reconciliation.");
+                    }))await Record($"Existing billing preserved for {id}; zero-charge commuter recovery");
                     continue;
                 }
-                await Record($"Starting charge reconciliation for {id}");
-                try
+                if(await TryStudent(id,async ()=>
                 {
-                    if (billingRecovery && !authoritative)
+                    try
                     {
-                        var live=await _writer.GetEffectiveAssignedRoomAsync(id,input.PeriodId);
-                        if(newAssignments.TryGetValue(id,out var target) ? live is null||!SameRoom(live.Value,target.room) : live is not null)
-                            throw new InvalidOperationException("The completed assignment changed before reviewed billing reconciliation.");
-                        await _billingWriter.ReconcileReviewedAsync(id,pricing.TermCalendarId,proposedCharges[id],documents,recoveryBilling[id]);
+                        if(billingRecovery && !authoritative)
+                        {
+                            var live=await _writer.GetEffectiveAssignedRoomAsync(id,input.PeriodId);
+                            if(newAssignments.TryGetValue(id,out var target)?live is null||!SameRoom(live.Value,target.room):live is not null)
+                                throw new InvalidOperationException("The completed assignment changed before reviewed billing reconciliation.");
+                            await _billingWriter.ReconcileReviewedAsync(id,pricing.TermCalendarId,proposedCharges[id],documents,recoveryBilling[id]);
+                        }
+                        else await _billingWriter.ReconcileAsync(id,pricing.TermCalendarId,proposedCharges[id],documents);
                     }
-                    else await _billingWriter.ReconcileAsync(id,pricing.TermCalendarId,proposedCharges[id],documents);
-                }
-                catch (InvalidOperationException error)
-                {
-                    Logger.LogWarning(error,"Housing billing reconciliation stopped for run {RunId}.",run);
-                    throw new HousingPreflightException("billing-review");
-                }
-                await Record($"Charges verified for {id}");
+                    catch(InvalidOperationException error)
+                    {
+                        Logger.LogWarning(error,"Housing billing reconciliation stopped for run {RunId}.",run);
+                        throw new HousingPreflightException("billing-review");
+                    }
+                }))await Record($"Charges verified for {id}");
             }
             using var finish=_unitOfWorkManager.Begin(requiresNew:true,isTransactional:true);
             var latest=await Find(input.PeriodId)??throw new InvalidOperationException("The draft disappeared.");
             var progress=HousingApplyProgress.Read(latest)??throw new InvalidOperationException("Apply history is missing.");
             if(progress.RunId!=run)throw new InvalidOperationException("Housing apply ownership changed.");
-            progress.Status="Completed";progress.FinishedAt=Clock.Now;progress.Save(latest);
-            latest.Refresh(JsonSerializer.Serialize(after),Clock.Now);await _drafts.UpdateAsync(latest,autoSave:true);await finish.CompleteAsync();return Map(latest);
+            progress.Status=progress.Failures.Count>0?"Needs review":"Completed";progress.FinishedAt=Clock.Now;progress.CurrentWorkKey=null;
+            progress.CurrentStage=progress.Failures.Count>0?"Finished with failures; review and retry remaining work":"All room changes and housing charges verified";
+            progress.Save(latest);
+            if(progress.Status=="Completed")latest.Refresh(JsonSerializer.Serialize(after),Clock.Now);
+            await _drafts.UpdateAsync(latest,autoSave:true);await finish.CompleteAsync();return Map(latest);
         }
         catch(Exception error)
         {
             using var failed=_unitOfWorkManager.Begin(requiresNew:true,isTransactional:true);
             var latest=await Find(input.PeriodId);var progress=latest is null?null:HousingApplyProgress.Read(latest);
-            if(progress?.RunId==run){progress.Status="Needs review";progress.FailureCode=HousingApplyFailure.Code(error);progress.FailureHttpStatus=(error as HousingRequestException)?.StatusCode;progress.FinishedAt=Clock.Now;progress.Save(latest!);await _drafts.UpdateAsync(latest!,autoSave:true);await failed.CompleteAsync();}
+            if(progress?.RunId==run){progress.Status="Needs review";progress.Fail(error);progress.FinishedAt=Clock.Now;progress.Save(latest!);await _drafts.UpdateAsync(latest!,autoSave:true);await failed.CompleteAsync();}
             throw new UserFriendlyException($"The apply did not finish. {HousingApplyFailure.Description(HousingApplyFailure.Code(error))} The saved plan is retained. Review recovery before another attempt. Reference: {run}.");
         }
     }
@@ -542,9 +595,20 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
                    room.Occupants.Select(x => x.StudentUid).Order()
                        .SequenceEqual(found.Occupants.Select(x => x.StudentUid).Order());
         });
+    public async Task<HousingWorkspaceState?> GetProgressAsync(int periodId)
+    {
+        Tenant();
+        var draft=await Find(periodId);if(draft is null)return null;
+        var result=Map(draft);result.Rooms=[];result.BaselineRooms=[];return result;
+    }
     private HousingWorkspaceState Map(HousingAssignmentDraft x)
     {
         var progress=HousingApplyProgress.Read(x);var dispatch=HousingRecoveryDispatch.Read(x);
+        var single=HousingApplyProgress.Read(x,HousingApplyProgress.SingleKey);
+        var shown=dispatch?.Mode=="single"?(single?.RunId==dispatch.Id?single:null):progress;
+        var people=Read(x.RoomsJson).Concat(Read(x.BaselineJson)).SelectMany(r=>r.Occupants).GroupBy(o=>o.StudentUid).ToDictionary(g=>g.Key,g=>g.First().Name);
+        var failures=shown?.Failures.Select(f=>new HousingWorkFailure {WorkKey=f.WorkKey,Stage=f.Stage,StudentUid=f.StudentUid,
+            StudentName=f.StudentUid is int id&&people.TryGetValue(id,out var name)?name:shown.StudentName,Code=f.Code,Message=f.Message}).ToList()??[];
         var active=dispatch?.IsActive(x,Clock.Now)==true;
         var failedBeforeApply=dispatch is {Status:"Failed",Mode:"apply"} &&
             (progress is null || progress.StartedAt<dispatch.StartedAt);
@@ -553,6 +617,10 @@ public partial class HousingWorkspaceAppService : CampusFlowAppService, IHousing
             ApplyStatus=active?dispatch!.Status:failedBeforeApply?"Failed":progress?.Status,ApplyRunId=progress?.RunId,
             ApplyFailure=failedBeforeApply?dispatch!.Message??"Housing checks failed before any room or charge was changed. Review the saved plan before trying again.":progress?.IsInterrupted(Clock.Now)==true?"The previous recovery stopped reporting progress. Review the live assignments before resuming the saved plan.":progress?.Status=="Needs review"?HousingApplyFailure.Description(progress.FailureCode):null,
             RecoveryAvailable=!active && progress?.CanRecover(Clock.Now)==true,
+            ProgressTotal=shown?.PlannedWorkKeys.Count??0,ProgressCompleted=shown?.CompletedWorkKeys.Count??0,
+            ProgressPercent=shown?.PlannedWorkKeys.Count>0?Math.Min(100,(shown.CompletedWorkKeys.Count*100)/shown.PlannedWorkKeys.Count):0,
+            CurrentStep=shown?.CurrentStage,FailedWork=failures,SingleSendStudentUid=shown?.StudentUid,
+            StudentSends=HousingSingleSendHistory.Read(x).Select(send=>{send.StudentName=people.TryGetValue(send.StudentUid,out var n)?n:send.StudentName;return send;}).ToList(),
             RecoveryJobId=dispatch?.Id,RecoveryJobMode=dispatch?.Mode,VerifiedRoomOperations=progress?.Operations.Count(o=>o.StartsWith("Room removal verified for ",StringComparison.Ordinal)||o.StartsWith("Room assignment verified for ",StringComparison.Ordinal))??0,RecoveryJobStatus=dispatch?.Status,RecoveryJobMessage=dispatch?.Message,
             RecoveryAssignmentsVerified=progress?.Operations.Count(o=>o.StartsWith("Room assignment verified for ",StringComparison.Ordinal))??0
         };

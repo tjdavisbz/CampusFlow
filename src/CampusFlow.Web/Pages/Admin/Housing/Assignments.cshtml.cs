@@ -44,9 +44,10 @@ public class AssignmentsModel(IHousingWorkspaceAppService workspace, IConfigurat
     public async Task<JsonResult> OnGetRecoveryStatusAsync(int periodId,string? jobId=null)
     {
         var pending=Guid.TryParse(jobId,out var id) && await jobs.FindAsync(id) is not null;
-        return new(new { pending,state=await workspace.GetAsync(periodId) });
+        return new(new { pending,state=await workspace.GetProgressAsync(periodId) });
     }
     public async Task<JsonResult> OnPostSaveAsync([FromBody] HousingWorkspaceState input) => new(await workspace.SaveAsync(input));
+    public async Task<JsonResult> OnPostStudentPreviewAsync([FromBody] ApplyHousingDraftInput input) => new(await workspace.PreviewStudentAsync(input));
     public async Task<JsonResult> OnPostApplyAsync([FromBody] ApplyHousingDraftInput input)
     {
         try { return new(await recovery.QueueApplyAsync(input)); }

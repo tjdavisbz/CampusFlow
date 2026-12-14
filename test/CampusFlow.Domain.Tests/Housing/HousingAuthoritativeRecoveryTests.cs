@@ -32,6 +32,12 @@ public class HousingAuthoritativeRecoveryTests
         Assert.Equal(new[]{10},plan.Removals);Assert.Equal(new[]{10},plan.Assignments);Assert.DoesNotContain(99,plan.Changed);
     }
     [Fact]
+    public void A_pending_assignment_without_a_live_room_is_not_cleared_again()
+    {
+        var plan=HousingAuthoritativeRecovery.Review([Room(1,10),Room(2)],[Room(1),Room(2,10)],[Room(1),Room(2)]);
+        Assert.Empty(plan.Removals);Assert.Equal(new[]{10},plan.Assignments);
+    }
+    [Fact]
     public void A_rate_only_change_does_not_remove_the_existing_room()
     {
         var before=Room(1,10);var desired=Room(1,10);desired.Occupants[0].Rate="Single";
