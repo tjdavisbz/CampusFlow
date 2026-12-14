@@ -28,6 +28,33 @@ public class HousingAuthenticationTests
     {using var cache=new MemoryCache(new MemoryCacheOptions());var cfg=Config();cache.Set(ElementsHousingAuthentication.Key(cfg),"expired");var h=new Handler((req,n)=>req.RequestUri!.AbsolutePath.Contains("Authenticate")?Auth():new(n==1?HttpStatusCode.Unauthorized:HttpStatusCode.OK));using var client=new HttpClient(h);using var request=new HttpRequestMessage(HttpMethod.Get,"https://nonprod.example.test/rooms");using var response=await ElementsHousingAuthentication.SendAsync(cfg,cache,client,request,CancellationToken.None);Assert.Equal(HttpStatusCode.OK,response.StatusCode);Assert.Equal(3,h.Count);Assert.All(h.Methods,x=>Assert.Equal(HttpMethod.Get,x));}
     [Theory][InlineData("POST")][InlineData("PUT")][InlineData("DELETE")]public async Task A_rejected_write_is_never_replayed(string method)
     {using var cache=new MemoryCache(new MemoryCacheOptions());var cfg=Config();cache.Set(ElementsHousingAuthentication.Key(cfg),"expired");var h=new Handler((_,_)=>new(HttpStatusCode.Unauthorized));using var client=new HttpClient(h);using var request=new HttpRequestMessage(new(method),"https://nonprod.example.test/rooms");using var response=await ElementsHousingAuthentication.SendAsync(cfg,cache,client,request,CancellationToken.None);Assert.Equal(HttpStatusCode.Unauthorized,response.StatusCode);Assert.Equal(1,h.Count);Assert.False(cache.TryGetValue(ElementsHousingAuthentication.Key(cfg),out _));}
+    [Theory][InlineData(503)][InlineData(429)][InlineData(408)]
+    public async Task Temporary_room_reads_retry_and_preserve_headers(int status)
+    {
+        using var cache=new MemoryCache(new MemoryCacheOptions());var cfg=Config();
+        var handler=new Handler((req,n)=>{Assert.Equal("tenant",req.Headers.GetValues("TenantHost").Single());Assert.Equal("token",req.Headers.Authorization!.Parameter);return new(n<3?(HttpStatusCode)status:HttpStatusCode.OK);});
+        using var client=new HttpClient(handler);using var request=new HttpRequestMessage(HttpMethod.Get,"https://nonprod.example.test/rooms");
+        request.Headers.Add("TenantHost","tenant");request.Headers.Authorization=new("Bearer","token");
+        using var response=await ElementsHousingAuthentication.SendAsync(cfg,cache,client,request,CancellationToken.None);
+        Assert.Equal(HttpStatusCode.OK,response.StatusCode);Assert.Equal(3,handler.Count);
+    }
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task Persistent_read_failures_are_bounded(bool transport)
+    {
+        using var cache=new MemoryCache(new MemoryCacheOptions());var handler=new Handler((_,_)=>transport?throw new HttpRequestException("unavailable"):new(HttpStatusCode.ServiceUnavailable));
+        using var client=new HttpClient(handler);using var request=new HttpRequestMessage(HttpMethod.Get,"https://nonprod.example.test/rooms");
+        if(transport)await Assert.ThrowsAsync<HttpRequestException>(()=>ElementsHousingAuthentication.SendAsync(Config(),cache,client,request,CancellationToken.None));
+        else {using var response=await ElementsHousingAuthentication.SendAsync(Config(),cache,client,request,CancellationToken.None);Assert.Equal(HttpStatusCode.ServiceUnavailable,response.StatusCode);}
+        Assert.Equal(3,handler.Count);
+    }
+    [Theory][InlineData("POST")][InlineData("PUT")][InlineData("DELETE")]
+    public async Task Temporary_write_errors_are_not_replayed(string method)
+    {
+        using var cache=new MemoryCache(new MemoryCacheOptions());var handler=new Handler((_,_)=>new(HttpStatusCode.ServiceUnavailable));using var client=new HttpClient(handler);
+        using var request=new HttpRequestMessage(new(method),"https://nonprod.example.test/rooms");
+        using var response=await ElementsHousingAuthentication.SendAsync(Config(),cache,client,request,CancellationToken.None);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable,response.StatusCode);Assert.Equal(1,handler.Count);
+    }
     [Fact]public async Task Environment_tokens_do_not_share_a_cache_entry()
     {using var cache=new MemoryCache(new MemoryCacheOptions());var h=new Handler((_,_)=>Auth());using var client=new HttpClient(h);await ElementsHousingAuthentication.GetAsync(Config("nonprod"),cache,client,CancellationToken.None);await ElementsHousingAuthentication.GetAsync(Config("production"),cache,client,CancellationToken.None);Assert.Equal(2,h.Count);}
 }

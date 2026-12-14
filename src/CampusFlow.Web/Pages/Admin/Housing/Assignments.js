@@ -6,6 +6,7 @@
     let recovery = null;
     const money = value => new Intl.NumberFormat('en-US', { style:'currency', currency:'USD' }).format(value);
     const blocked = () => ['Queued','Running','Needs review'].includes(state?.applyStatus);
+    const editingBlocked = () => ['Queued','Running'].includes(state?.applyStatus);
     const selected = new Set();
     const removedOccupants = new Map();
     const rates = ['Unreviewed','Standard','AIC Triple Room','Savell Triple Occupancy'];
@@ -28,8 +29,8 @@
         el('refresh').disabled = busy || !el('period').value || blocked();
         ['save','preview'].forEach(x => el(x).disabled = busy || !state || blocked());
         if (el('apply')) el('apply').disabled = busy || !state || blocked();
-        el('clear').disabled = busy || !state || !selected.size || blocked();
-        el('rows').querySelectorAll('input,select,button').forEach(x => x.disabled = busy || blocked());
+        el('clear').disabled = busy || !state || !selected.size || editingBlocked();
+        el('rows').querySelectorAll('input,select,button').forEach(x => x.disabled = busy || editingBlocked());
         if (el('recovery')) {
             el('recovery').hidden = !(state?.recoveryAvailable ?? state?.applyStatus === 'Needs review');
             el('recovery-failure').textContent = state?.applyFailure || 'The last operation could not be confirmed. Review live Elements data.';
@@ -37,6 +38,7 @@
             el('resume').disabled = busy || !recovery || !el('recovery-confirmed').checked || !el('recovery-reason').value.trim();
         }
         updateSelectionUi();
+        renderProgress();
     }
     async function request(handler, body, parameters = {}) {
         const url = new URL(location.href); url.search = new URLSearchParams({ handler, ...parameters });
@@ -147,6 +149,17 @@
                     selected.delete(occupant.studentUid); changed(); render();
                 };
                 assignment.append(remove);
+                if (el('apply')) {
+                    const send = document.createElement('button'); send.type = 'button';
+                    send.className = 'btn btn-sm btn-outline-primary housing-row-send'; send.textContent = 'Send to Elements';
+                    send.setAttribute('aria-label', 'Send ' + occupant.name + ' to Elements');
+                    send.onclick = () => run(() => sendStudent({studentUid:occupant.studentUid,roomId:room.id,
+                        rate:occupant.rate,intentionalSingle:occupant.intentionalSingle,notes:occupant.notes}));
+                    assignment.append(send);
+                    const result = state.studentSends?.find(x => x.studentUid === occupant.studentUid);
+                    if (result) { const label=document.createElement('span');label.className='housing-send-result';
+                        label.textContent=result.status === 'Completed' ? 'Last send verified' : 'Last send needs attention';assignment.append(label); }
+                }
                 single.append(input('checkbox', 'Intentional single for ' + occupant.name, occupant.intentionalSingle, v => { occupant.intentionalSingle = v; changed(); }));
                 const choice = document.createElement('select'); choice.className = 'form-select'; choice.setAttribute('aria-label', 'Rate for ' + occupant.name);
                 rates.forEach(x => choice.add(new Option(x,x)));
@@ -199,15 +212,70 @@
     }
     async function reloadAfterFailure() {
         try {
-            const saved = await request('Draft', undefined, {periodId:state.periodId});
-            if (saved?.id === state.id && JSON.stringify(saved.rooms) === JSON.stringify(state.rooms)) state = saved;
-            else state.applyStatus = 'Needs review';
-        } catch { state.applyStatus = 'Needs review'; }
-        resetRecovery(); render();
+            const saved=await request('Draft',undefined,{periodId:state.periodId});
+            if(saved?.id===state.id) {
+                const localRooms=state.rooms;
+                state={...saved,rooms:localRooms};
+                dirty=JSON.stringify(localRooms)!==JSON.stringify(saved.rooms);
+            }
+        } catch { /* Keep the last known status and all local edits until it can be checked. */ }
+        resetRecovery();render();
     }
-    async function watchRecovery(ticket) {
+    function renderProgress() {
+        if (!el('progress')) return;
+        const total=state?.progressTotal||0, done=state?.progressCompleted||0;
+        const failedSends=(state?.studentSends||[]).filter(x=>x.status!=='Completed');
+        const failures=state?.failedWork||[];
+        el('progress').hidden=!state || (!total&&!state.applyStatus&&!state.recoveryJobStatus&&!failedSends.length);
+        const bar=el('progress-bar');
+        if(total) bar.value=Math.min(100,Math.floor(done*100/total));
+        else if(state?.recoveryJobStatus==='Completed'||state?.applyStatus==='Completed')bar.value=100;
+        else bar.removeAttribute('value');
+        el('progress-title').textContent=state?.recoveryJobMode==='single'?'Individual assignment send':'Housing work progress';
+        el('progress-counts').textContent=total
+            ? `${Math.min(100,Math.floor(done*100/total))}% · ${done} of ${total} steps verified · ${failures.length} failed · ${Math.max(0,total-done-failures.length)} remaining`
+            : `${state?.verifiedRoomOperations||0} room operations verified · ${state?.recoveryJobStatus||state?.applyStatus||'Ready'}`;
+        el('progress-stage').textContent=state?.currentStep||state?.recoveryJobMessage||'Waiting for housing work to start.';
+        const list=el('progress-failures');list.replaceChildren();
+        failures.filter(f=>!failedSends.some(x=>x.studentUid===f.studentUid)).forEach(f=>{
+            const item=document.createElement('li');item.textContent=[f.studentName,f.stage,f.message].filter(Boolean).join(' — ');list.append(item);
+        });
+        failedSends.forEach(result=>{
+            const item=document.createElement('li');item.textContent=`${result.studentName||'Student '+result.studentUid}: ${result.message}`;
+            const retry=document.createElement('button');retry.type='button';retry.className='btn btn-sm btn-outline-primary';retry.textContent='Review and retry this student';
+            retry.disabled=busy||editingBlocked();retry.onclick=()=>run(()=>sendStudent(result.input));item.append(retry);list.append(item);
+        });
+        el('retry-remaining').hidden=!state?.recoveryAvailable;el('retry-remaining').disabled=busy;
+    }
+    async function sendStudent(target) {
+        const input={periodId:state.periodId,revision:state.revision,studentUid:target.studentUid,roomId:target.roomId,
+            rate:target.rate,intentionalSingle:!!target.intentionalSingle,notes:target.notes||'',confirmed:false};
+        const preview=await request('StudentPreview',input);
+        if(!confirm(`Send only ${preview.studentName} to ${preview.room} in ${root.dataset.environment} Elements?\n\nCalculated housing charges: ${money(preview.charges)}.\n\nOnly this student's assignment and housing charges will be sent. Other saved or unsaved changes will stay here.`))return;
+        const localRooms=state.rooms;
+        const ticket=await request('Apply',{...input,confirmed:true,singleReviewVersion:preview.reviewVersion});
+        state={...ticket.state,rooms:localRooms};render();
+        await watchRecovery(ticket,true);
+    }
+    async function finishPolling(keepLocalRows,ticket) {
+        const localRooms=state.rooms;
+        const saved=await request('Draft',undefined,{periodId:state.periodId});
+        if(keepLocalRows) {
+            if(saved.studentSends?.some(x=>x.studentUid===state.singleSendStudentUid&&x.status==='Completed')) {
+                const id=state.singleSendStudentUid;
+                const room=saved.rooms.find(r=>r.occupants.some(o=>o.studentUid===id));
+                if(room) {
+                    localRooms.forEach(r=>r.occupants=r.occupants.filter(o=>o.studentUid!==id));
+                    localRooms.find(r=>r.id===room.id)?.occupants.push(room.occupants.find(o=>o.studentUid===id));
+                }
+            }
+            state={...saved,rooms:localRooms};dirty=JSON.stringify(localRooms)!==JSON.stringify(saved.rooms);
+        } else {state=saved;dirty=false;}
+        render();
+    }
+    async function watchRecovery(ticket,keepLocalRows=false) {
         const periodId = ticket.periodId ?? state.periodId;
-        message('Housing work is running in the background. You may leave and return. No separate Apply is needed.');
+        message('Housing work is running in the background. You may leave and return to check progress.');
         for (let poll = 0; poll < 600; poll++) {
             await new Promise(resolve => setTimeout(resolve, 3000));
             let status;
@@ -217,29 +285,37 @@
                 throw new Error('Housing work status could not be checked. Work may still be running in the background. Your saved plan is retained; reload this period to check before trying again.');
             }
             if (!status.state || status.state.id !== state.id) throw new Error('The saved recovery plan changed. Reload this period before continuing.');
-            state = status.state; render();
+            const rows=state.rooms,baseline=state.baselineRooms;
+            state={...state,...status.state,rooms:rows,baselineRooms:baseline};render();
             if (state.recoveryJobId === ticket.dispatchId) {
-                if (state.recoveryJobStatus === 'Completed' && state.applyStatus === 'Completed') {
-                    removedOccupants.clear();
-                    message('The reviewed housing work completed and was verified. The saved plan and prior run history were preserved. No separate Apply is needed.');
+                if (state.recoveryJobStatus === 'Completed' && (state.applyStatus === 'Completed'||state.recoveryJobMode==='single'||ticket.mode==='single')) {
+                    await finishPolling(keepLocalRows,ticket);
+                    if(!keepLocalRows)removedOccupants.clear();
+                    message(ticket.mode==='single'||state.recoveryJobMode==='single'
+                        ? 'This student’s room assignment and housing charges were sent and verified. Other pending changes were preserved.'
+                        : 'The reviewed housing work was applied and verified. The saved plan and prior run history were preserved. No separate Apply is needed.');
                     return;
                 }
                 if (state.recoveryJobStatus === 'Failed') {
-                    resetRecovery();render();
+                    await finishPolling(keepLocalRows,ticket);resetRecovery();render();
                     throw new Error(state.recoveryJobMessage || 'Recovery stopped. The saved plan is retained. Review recovery before another attempt.');
                 }
                 if (state.recoveryAvailable) {
                     resetRecovery();render();
                     throw new Error('Recovery stopped reporting progress. Review the live assignments before resuming the retained saved plan.');
                 }
-                message(`Housing work is running in the background · ${state.verifiedRoomOperations || 0} room operations verified. You may leave and return to check progress. No separate Apply is needed.`);
+                message(`Housing work is running in the background · ${state.progressCompleted||state.verifiedRoomOperations||0} steps verified. You may leave and return to check progress.`);
             } else if (ticket.jobId && !status.pending) {
                 resetRecovery();render();
                 throw new Error('Recovery could not start because the saved run or your access changed. The plan is retained. Review recovery again.');
-            } else message('Housing work is queued. The saved plan is retained. You may leave and return; no separate Apply is needed.');
+            } else message('Housing work is queued. The saved plan is retained. You may leave and return.');
         }
-        throw new Error('Recovery is taking longer than expected. Work may still be running. Your saved plan is retained; reload this period to check its status.');
+        throw new Error('Housing work is taking longer than expected. It may still be running. Reload this period to check its status.');
     }
+    if(el('retry-remaining'))el('retry-remaining').onclick=async()=>{
+        await el('review-recovery').onclick();
+        if(recovery) {el('recovery-reason').value='Reviewed remaining housing work for retry';controls();el('recovery-preview').scrollIntoView({block:'nearest'});}
+    };
     if (el('review-recovery')) {
         el('recovery-confirmed').onchange = controls;
         el('recovery-reason').oninput = controls;

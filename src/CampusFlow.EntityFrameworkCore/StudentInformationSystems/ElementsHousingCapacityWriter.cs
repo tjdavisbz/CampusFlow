@@ -121,12 +121,21 @@ public sealed partial class ElementsHousingAssignmentWriter
             if (CapacitySettingsMatch(body, PropertyPayload(current))) continue;
             using var request=Request(HttpMethod.Post,"/api/student-life/housing/housing-periods/housing-period-properties/save",await GetTokenAsync(cancellationToken));
             request.Content=new StringContent(body.ToJsonString(),Encoding.UTF8,"application/json");
-            using var response=await ElementsHousingAuthentication.SendAsync(_configuration,_cache,_client,request,cancellationToken);await ReadAsync(response,cancellationToken);
+            Exception? uncertainSave = null;
+            try
+            {
+                using var response=await ElementsHousingAuthentication.SendAsync(_configuration,_cache,_client,request,cancellationToken);
+                await ReadAsync(response,cancellationToken);
+            }
+            catch (HousingRequestException e) when (e.StatusCode is 408 or 429 or >= 500) { uncertainSave = e; }
+            catch (HttpRequestException e) { uncertainSave = e; }
+            // A gateway error can follow a successful absolute capacity save. Confirm
+            // its live result, rather than replaying the write or failing immediately.
             var after=(await HousingDataAsync($"/api/student-life/housing/housing-periods/housing-period-properties/{id}",cancellationToken)).AsObject();
             // Compare the complete writable payload, not GET-only occupancy counters,
             // timestamps or other derived metadata changed by the vendor save itself.
             if(ReadInt(after,"housingPeriodID")!=periodId || ReadInt(after,"housingPeriodPropertyID")!=id || !CapacitySettingsMatch(body,PropertyPayload(after)))
-                throw new HousingPreflightException("capacity-unconfirmed");
+                throw uncertainSave ?? new HousingPreflightException("capacity-unconfirmed");
         }
     }
     internal static bool CapacitySettingsMatch(JsonObject expected, JsonObject actual)

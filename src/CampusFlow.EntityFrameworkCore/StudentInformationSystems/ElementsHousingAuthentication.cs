@@ -50,17 +50,42 @@ internal static class ElementsHousingAuthentication
     }
     internal static async Task<HttpResponseMessage> SendAsync(IConfiguration cfg,IMemoryCache cache,HttpClient client,HttpRequestMessage request,CancellationToken ct)
     {
-        var response=await client.SendAsync(request,ct);
-        if(response.StatusCode!=HttpStatusCode.Unauthorized)return response;
-        cache.Remove(Key(cfg));
-        if(request.Method!=HttpMethod.Get)return response;
-        response.Dispose();
-        var token=await GetAsync(cfg,cache,client,ct);
-        using var retry=new HttpRequestMessage(HttpMethod.Get,request.RequestUri);
-        foreach(var header in request.Headers)if(!header.Key.Equals("Authorization",StringComparison.OrdinalIgnoreCase))retry.Headers.TryAddWithoutValidation(header.Key,header.Value);
-        retry.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
-        var result=await client.SendAsync(retry,ct);
-        if(result.StatusCode==HttpStatusCode.Unauthorized)cache.Remove(Key(cfg));
-        return result;
+        if (request.Method != HttpMethod.Get)
+        {
+            var writeResponse = await client.SendAsync(request,ct);
+            if (writeResponse.StatusCode == HttpStatusCode.Unauthorized) cache.Remove(Key(cfg));
+            return writeResponse;
+        }
+        var refreshed = false;
+        var bearer = request.Headers.Authorization;
+        for (var attempt = 0; ; attempt++)
+        {
+            using var read = new HttpRequestMessage(HttpMethod.Get,request.RequestUri);
+            foreach(var header in request.Headers)
+                if(!header.Key.Equals("Authorization",StringComparison.OrdinalIgnoreCase))read.Headers.TryAddWithoutValidation(header.Key,header.Value);
+            read.Headers.Authorization = bearer;
+            HttpResponseMessage response;
+            try { response = await client.SendAsync(read,ct); }
+            catch (HttpRequestException) when(attempt < 2)
+            { await Task.Delay(TimeSpan.FromMilliseconds(250*(attempt+1)),ct); continue; }
+            if(response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                cache.Remove(Key(cfg));
+                if(!refreshed)
+                {
+                    response.Dispose();
+                    bearer = new AuthenticationHeaderValue("Bearer",await GetAsync(cfg,cache,client,ct));
+                    refreshed = true;
+                    continue;
+                }
+            }
+            if(attempt < 2 && (int)response.StatusCode is 408 or 429 or 500 or 502 or 503 or 504)
+            {
+                response.Dispose();
+                await Task.Delay(TimeSpan.FromMilliseconds(250*(attempt+1)),ct);
+                continue;
+            }
+            return response;
+        }
     }
 }

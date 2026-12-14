@@ -19,13 +19,14 @@ public sealed class HousingRecoveryDispatch
     public DateTime StartedAt { get; set; }
     public DateTime? FinishedAt { get; set; }
     public string? Message { get; set; }
+    public ApplyHousingDraftInput? SingleInput { get; set; }
     public static HousingRecoveryDispatch? Read(HousingAssignmentDraft draft) =>
         draft.ExtraProperties.TryGetValue("HousingRecoveryDispatchV1",out var value) && value is not null
             ? JsonSerializer.Deserialize<HousingRecoveryDispatch>(value.ToString()!) : null;
     public void Save(HousingAssignmentDraft draft) => draft.SetProperty("HousingRecoveryDispatchV1",JsonSerializer.Serialize(this));
     public bool IsActive(HousingAssignmentDraft draft,DateTime now)
     {
-        var updated=HousingApplyProgress.Read(draft)?.UpdatedAt;
+        var updated=HousingApplyProgress.Read(draft,Mode=="single"?HousingApplyProgress.SingleKey:"HousingApplyV1")?.UpdatedAt;
         var heartbeat=updated is not null && updated>StartedAt?updated.Value:StartedAt;
         return Status is "Queued" or "Running" && now-heartbeat<TimeSpan.FromMinutes(30);
     }

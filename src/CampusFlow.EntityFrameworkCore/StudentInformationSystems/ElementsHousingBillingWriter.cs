@@ -112,6 +112,11 @@ public sealed partial class ElementsHousingBillingWriter : IElementsHousingBilli
         if (reviewRevision is not null && BuildReview(studentUid, termCalendarId, desired, entries,
                 await ReadGeneratedRentAsync(token, studentUid, termCalendarId, housingDocumentIds, cancellationToken)).Revision != reviewRevision)
             throw new InvalidOperationException("The reviewed housing charges changed. Review billing again before resuming.");
+        if (MatchesDesired(entries,desired,termCalendarId,studentUid))
+        {
+            await RemoveElementsGeneratedRentAsync(token,studentUid,termCalendarId,housingDocumentIds,cancellationToken);
+            return;
+        }
         var references = new[] { Reference(termCalendarId, studentUid, "BASE"), Reference(termCalendarId, studentUid, "SINGLE") };
         // The dedicated CampusFlow batch is authoritative for this student and term.
         // Clear every existing line, regardless of its document, reference, amount or
@@ -129,7 +134,33 @@ public sealed partial class ElementsHousingBillingWriter : IElementsHousingBilli
             housingDocumentIds, cancellationToken);
     }
 
+    // Metadata is reused only inside one explicit run, isolated across async callers.
+    // Student entries are always read live and are never cached.
+    private sealed class RunMetadata
+    {
+        public Task<int>? Batch;
+        public Dictionary<string,Task<IReadOnlyList<int>>> GeneratedBatches { get; }=[];
+    }
+    private readonly AsyncLocal<RunMetadata?> _runMetadata=new();
+    public IDisposable BeginRun()
+    {
+        var previous=_runMetadata.Value;_runMetadata.Value=new();
+        return new Volo.Abp.DisposeAction(()=>_runMetadata.Value=previous);
+    }
     private async Task<int> ResolveBatchAsync(CancellationToken ct)
+    {
+        var run=_runMetadata.Value;if(run is null)return await ResolveBatchCoreAsync(ct);
+        try{return await (run.Batch??=ResolveBatchCoreAsync(ct));}
+        catch{run.Batch=null;throw;}
+    }
+    private async Task<IReadOnlyList<int>> FindBatchesByCommentAsync(string token,string comment,CancellationToken ct)
+    {
+        var run=_runMetadata.Value;if(run is null)return await FindBatchesByCommentCoreAsync(token,comment,ct);
+        if(!run.GeneratedBatches.TryGetValue(comment,out var task))run.GeneratedBatches[comment]=task=FindBatchesByCommentCoreAsync(token,comment,ct);
+        try{return await task;}catch{run.GeneratedBatches.Remove(comment);throw;}
+    }
+
+    private async Task<int> ResolveBatchCoreAsync(CancellationToken ct)
     {
         if (_resolveBatch is not null) return await _resolveBatch(ct);
         var configured=ConfiguredBatchId();
@@ -145,7 +176,7 @@ public sealed partial class ElementsHousingBillingWriter : IElementsHousingBilli
         return SharedBillingBatchRules.Resolve(configured,BatchComment,batches);
     }
 
-    private async Task<IReadOnlyList<int>> FindBatchesByCommentAsync(string token, string comment,
+    private async Task<IReadOnlyList<int>> FindBatchesByCommentCoreAsync(string token, string comment,
         CancellationToken cancellationToken)
     {
         if (_findBatches is not null) return await _findBatches(token, comment, cancellationToken);
