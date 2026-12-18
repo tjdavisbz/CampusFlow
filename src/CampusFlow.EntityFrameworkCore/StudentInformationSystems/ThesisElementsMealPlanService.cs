@@ -48,9 +48,6 @@ public sealed class ThesisElementsMealPlanService : IStudentInformationSystemMea
             throw new ArgumentException("The Thesis Elements student identifier is invalid.", nameof(externalStudentId));
 
         const string sql = """
-            SELECT TOP (1) COALESCE(NULLIF(LTRIM(RTRIM(AttendanceType)), ''), 'Unknown')
-            FROM dbo.CAMS_Student_View WHERE StudentUID = @StudentUID;
-
             SELECT TermCalendarID, LTRIM(RTRIM(TextTerm)), TermStartDate, TermEndDate
             FROM dbo.TermCalendar
             WHERE TermEndDate >= DATEADD(month, -6, CAST(GETDATE() AS date))
@@ -70,8 +67,6 @@ public sealed class ThesisElementsMealPlanService : IStudentInformationSystemMea
         await using var command = new SqlCommand(sql, connection);
         command.Parameters.Add("@StudentUID", SqlDbType.Int).Value = studentUid;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var attendanceType = await reader.ReadAsync(cancellationToken) ? reader.GetString(0) : "Unknown";
-        await reader.NextResultAsync(cancellationToken);
         var terms = new List<StudentMealPlanTerm>();
         while (await reader.ReadAsync(cancellationToken))
             terms.Add(new StudentMealPlanTerm(reader.GetInt32(0), reader.GetString(1), reader.GetDateTime(2), reader.GetDateTime(3)));
@@ -84,6 +79,8 @@ public sealed class ThesisElementsMealPlanService : IStudentInformationSystemMea
             plans.Add(new StudentMealPlanCatalogItem(reader.GetInt32(0), reader.GetString(1), reader.GetString(2),
                 reader.IsDBNull(3) ? null : Convert.ToDecimal(reader.GetValue(3)), reader.GetDateTime(4), reader.GetDateTime(5)));
         }
+        await reader.CloseAsync();
+        var attendanceType = await ElementsTermAttendanceSql.ReadAsync(connection, studentUid, selectedTermId, cancellationToken);
         var housingStatuses = new List<StudentHousingStatusOption>();
         int? currentHousingStatusId = null;
         if (selectedTermId.HasValue)

@@ -35,7 +35,7 @@ const path=require('node:path');
     assert.equal(await page.locator('.recovery-brand img').evaluate(img=>img.complete&&img.naturalWidth>0),true,'Nelson logo must load');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'Horizontal overflow '+stage+' '+size.label);
     assert.equal(await page.locator('a[href="/Account/Portal"]').count(),1);
-    assert.equal(await page.locator('script').count(),stage==='identity'?1:0);
+    assert.equal(await page.locator('script').count(),['identity','password'].includes(stage)?1:0);
     assert.deepEqual(await page.evaluate(()=>[Object.keys(localStorage).length,Object.keys(sessionStorage).length]),[0,0]);
     if(['complete','unavailable','unknown'].includes(stage))assert.equal(await page.locator('form').count(),0);
     if(stage==='identity'){
@@ -76,6 +76,24 @@ const path=require('node:path');
     if(stage==='password'){
      assert.equal(await page.locator('input[type="password"]').count(),2);
      assert.equal(await page.locator('input[name="Input.Answer"]').count(),0);
+     const password=page.locator('#recovery-password'), confirmation=page.locator('#recovery-confirmation');
+     await password.fill('Synthetic-password-42!');await confirmation.fill('Synthetic-password-42!');
+     const show=page.locator('[data-password-toggle="recovery-password"]');
+     const showConfirmation=page.locator('[data-password-toggle="recovery-confirmation"]');
+     await show.click();assert.equal(await password.getAttribute('type'),'text');
+     assert.equal(await confirmation.getAttribute('type'),'password');assert.equal(await show.getAttribute('aria-pressed'),'true');
+     assert.equal(await password.inputValue(),'Synthetic-password-42!');
+     await showConfirmation.click();assert.equal(await confirmation.getAttribute('type'),'text');
+     await show.click();assert.equal(await password.getAttribute('type'),'password');
+     assert.equal(await confirmation.getAttribute('type'),'text');
+     await page.locator('form').evaluate(form=>form.reset());
+     assert.equal(await password.getAttribute('type'),'password');assert.equal(await confirmation.getAttribute('type'),'password');
+     assert.equal(await show.getAttribute('aria-pressed'),'false');assert.equal(await showConfirmation.getAttribute('aria-pressed'),'false');
+     await password.fill('Synthetic-password-42!');await show.click();
+     await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+     assert.equal(await password.getAttribute('type'),'password');
+     assert.equal(await page.locator('a[href="/Account/PasswordReset?handler=Start"]').count(),1);
+
      assert.ok((await page.locator('button[type="submit"]').boundingBox()).width<=size.width);
     }
     await page.locator('h1').click();

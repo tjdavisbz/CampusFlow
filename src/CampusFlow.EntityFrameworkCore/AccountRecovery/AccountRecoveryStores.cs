@@ -50,7 +50,10 @@ public sealed class AccountRecoveryRequestStore(IRepository<RecoveryRequest, Gui
         if (request.TenantId != owner) throw new InvalidOperationException("Recovery scope changed.");
         using var unit = units.Begin(requiresNew: true, isTransactional: true);
         await Lock($"Recovery:{owner}:client:{request.ClientHash}", ct);
-        if (await (await rows.GetQueryableAsync()).CountAsync(x => x.TenantId == owner && x.ClientHash == request.ClientHash && x.CreationTime > now.AddMinutes(-15), ct) >= 8) return false;
+        // Successful activations on an orientation computer must not exhaust the
+        // next student's retry budget. Unfinished/failed requests still count,
+        // and the separate per-account limits remain in force.
+        if (await (await rows.GetQueryableAsync()).CountAsync(x => x.TenantId == owner && x.ClientHash == request.ClientHash && x.State != "Complete" && x.CreationTime > now.AddMinutes(-15), ct) >= 8) return false;
         await rows.InsertAsync(request, true, ct); await unit.CompleteAsync(ct); return true;
     }
     public async Task<RecoveryRequest?> FindAsync(string ticketHash, CancellationToken ct = default)

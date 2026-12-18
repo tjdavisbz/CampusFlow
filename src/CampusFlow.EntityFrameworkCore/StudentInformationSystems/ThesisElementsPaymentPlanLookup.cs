@@ -22,15 +22,16 @@ public sealed class ThesisElementsPaymentPlanLookup : IStudentInformationSystemP
         if (string.IsNullOrWhiteSpace(connectionString))
             throw new InvalidOperationException("The Thesis Elements read-only connection is not configured.");
 
-        const string sql = """
+        var sql = $"""
             SELECT
                 ISNULL(FTPT.DisplayText, '') AS FTPTStatus,
-                ISNULL(Attendance.DisplayText, '') AS AttendanceType,
+                {ElementsTermAttendanceSql.PreferTerm("Attendance.DisplayText")} AS AttendanceType,
                 CASE WHEN Resident.DisplayText = 'Commuter' THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS Commuter,
                 ISNULL(U.uDefBit3, CAST(0 AS bit)) AS OverridePaymentPlan,
                 (SELECT FieldDisplayName FROM dbo.CAMSUserDefinedRefFlds WHERE CAMSModuleID=12 AND FieldPhysicalName='uDefBit3') AS OverrideLabel
             FROM Student S
             LEFT JOIN StudentStatus SS ON SS.StudentUID = S.StudentUID AND SS.TermCalendarID = @TermCalendarID
+            {ElementsTermAttendanceSql.Join}
             LEFT JOIN dbo.StudentStatusUDef U ON U.StudentStatusID=SS.StudentStatusID
             LEFT JOIN Glossary FTPT ON FTPT.UniqueID = SS.FTPTStatusID
             LEFT JOIN Glossary Attendance ON Attendance.UniqueID = S.AttendanceTypeID

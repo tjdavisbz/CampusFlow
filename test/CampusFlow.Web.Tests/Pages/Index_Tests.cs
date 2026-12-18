@@ -24,7 +24,7 @@ public class Index_Tests : CampusFlowWebTestBase
         Assert.DoesNotContain("Student Portal", html);
         Assert.Contains("Welcome, students, faculty and staff.", html);
         Assert.NotNull(doc.DocumentNode.SelectSingleNode("//a[@href='/Account/MicrosoftLogin?returnUrl=%2FSchedule']"));
-        Assert.Equal(2, doc.DocumentNode.SelectNodes("//a[@href='/Account/PasswordReset']").Count);
+        Assert.Equal(2, doc.DocumentNode.SelectNodes("//a[@href='/Account/PasswordReset?handler=Start']").Count);
         Assert.Contains("no-store", response.Headers.CacheControl?.ToString());
     }
 

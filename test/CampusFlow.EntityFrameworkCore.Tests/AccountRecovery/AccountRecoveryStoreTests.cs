@@ -9,6 +9,21 @@ namespace CampusFlow.AccountRecovery;
 [Collection(CampusFlowTestConsts.CollectionDefinitionName)]
 public sealed class AccountRecoveryStoreTests:CampusFlowEntityFrameworkCoreTestBase
 {
+    [Fact]public async Task Completed_activations_on_a_shared_computer_do_not_consume_the_next_students_failure_budget()
+    {
+        var id=Guid.NewGuid();using var owner=GetRequiredService<ICurrentTenant>().Change(id,"nelson");var now=DateTime.UtcNow;
+        var store=GetRequiredService<IAccountRecoveryRequestStore>();var client=new string('a',64);
+        for(var i=0;i<10;i++)
+        {
+            var row=new RecoveryRequest(Guid.NewGuid(),id,i.ToString().PadLeft(64,'0'),client,now);
+            var person=new RecoveryPerson(100+i,200+i,$"synthetic-{i}@my.nelson.edu");
+            Assert.True(await store.AddAsync(row,now));
+            Assert.Equal(RecoveryBindResult.Bound,await store.BindAsync(row.Id,person,new(Guid.NewGuid(),person.UserPrincipalName,true,true,false,false),new(true,null,null,true,new('c',64)),now));
+            Assert.True(await store.ClaimResetAsync(row.Id,now));await store.FinishAsync(row.Id,RecoveryPasswordWriteResult.Accepted);
+        }
+        for(var i=10;i<18;i++)Assert.True(await store.AddAsync(new(Guid.NewGuid(),id,i.ToString().PadLeft(64,'0'),client,now),now));
+        Assert.False(await store.AddAsync(new(Guid.NewGuid(),id,new('b',64),client,now),now));
+    }
     [Fact]public async Task Client_throttling_is_shared_by_new_store_instances()
     {
         using var owner=GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid(),"nelson");var now=DateTime.UtcNow;

@@ -73,10 +73,10 @@
     <div class="housing-toolbar">
         <label>Dorm <select id="housing-dorm" class="form-select"><option value="">All Dorms</option></select></label>
         <label>Filter assignments <input id="housing-filter" class="form-control" type="search" placeholder="Building, room, student, rate, or notes" /></label>
-        <button id="housing-clear" class="btn btn-outline-danger" type="button" disabled>Clear selected assignments</button>
+        <button id="housing-clear" class="btn btn-outline-danger" type="button" title="Remove the selected students from this draft. Send their pending removals individually or apply the saved changes to Elements." disabled>Clear selected assignments</button>
     </div>
     <section id="housing-bulk" class="housing-bulk" aria-labelledby="housing-bulk-title">
-        <div><h2 id="housing-bulk-title">Bulk edit selected students</h2><p id="housing-selected-count">No students selected.</p></div>
+        <div><h2 id="housing-bulk-title">Bulk edit selected students</h2><p>Select several students to give them the same rate, notes, or intentional-single choice in one step. This updates the CampusFlow draft. Use Send to Elements for one student, or Apply assignments and charges for the saved changes.</p><p id="housing-selected-count">No students selected.</p></div>
         <label class="housing-bulk-field"><span><input id="housing-bulk-rate-enabled" type="checkbox" /> Update rate choice</span>
             <select id="housing-bulk-rate" class="form-select" disabled>
                 <option>Unreviewed</option><option>Standard</option><option>AIC Triple Room</option><option>Savell Triple Occupancy</option>
@@ -96,6 +96,11 @@
             <tbody id="housing-rows"></tbody>
         </table>
     </div>
+    <section id="housing-removals" class="housing-removals" aria-labelledby="housing-removals-title" hidden>
+        <h2 id="housing-removals-title">Pending housing removals</h2>
+        <p>These students were removed from the draft. Send one removal to Elements below, including removal of that student’s unposted housing charges, or apply the saved draft to send all changes.</p>
+        <ul id="housing-removal-list"></ul>
+    </section>
     <section id="housing-changes" hidden><h2>Change preview</h2><p>This compares the saved draft with its last refresh, including proposed housing charge lines. The Apply action checks current Elements assignments and billing before writing.</p><ul></ul></section>
     <dialog id="housing-students" aria-labelledby="housing-students-title">
         <h2 id="housing-students-title">Assign student</h2>

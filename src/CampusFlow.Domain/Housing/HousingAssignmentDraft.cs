@@ -26,15 +26,15 @@ public class HousingAssignmentDraft : FullAuditedAggregateRoot<Guid>, IMultiTena
 
     public void Save(string roomsJson) => RoomsJson = roomsJson;
 
-    public void CommitStudent(int studentUid, int roomId, HousingWorkspaceOccupant occupant, DateTime now)
+    public void CommitStudent(int studentUid, int? roomId, HousingWorkspaceOccupant occupant, DateTime now)
     {
-        if(studentUid<=0 || occupant.StudentUid!=studentUid)throw new ArgumentException("Invalid student assignment.");
+        if(studentUid<=0 || roomId is <=0 || occupant.StudentUid!=studentUid)throw new ArgumentException("Invalid student assignment.");
         List<HousingWorkspaceRoom> Merge(string json)
         {
             var rooms=JsonSerializer.Deserialize<List<HousingWorkspaceRoom>>(json)!;
-            var target=rooms.SingleOrDefault(x=>x.Id==roomId)??throw new InvalidOperationException("The room is not in the saved housing catalog.");
+            var target=roomId.HasValue ? rooms.SingleOrDefault(x=>x.Id==roomId)??throw new InvalidOperationException("The room is not in the saved housing catalog.") : null;
             foreach(var room in rooms)room.Occupants.RemoveAll(x=>x.StudentUid==studentUid);
-            target.Occupants.Add(JsonSerializer.Deserialize<HousingWorkspaceOccupant>(JsonSerializer.Serialize(occupant))!);
+            target?.Occupants.Add(JsonSerializer.Deserialize<HousingWorkspaceOccupant>(JsonSerializer.Serialize(occupant))!);
             return rooms;
         }
         var before=Merge(BaselineJson);var desired=Merge(RoomsJson);

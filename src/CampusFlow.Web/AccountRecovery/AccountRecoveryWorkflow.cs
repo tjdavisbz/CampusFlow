@@ -88,6 +88,14 @@ public sealed class AccountRecoveryWorkflow(IConfiguration config, IAccountRecov
     }
     public Task<AccountRecoveryResult> ResumeAsync(string? ticket, string clientAddress, CancellationToken ct = default)
         => Safe(async () => { var row = await Read(ticket, clientAddress, ct); return row is null ? Result(RecoveryStep.Identity, ticket is null ? RecoveryNotice.None : RecoveryNotice.Expired) : await View(row, ticket!, ct); });
+    public Task<AccountRecoveryResult> RestartAsync(string? ticket, string clientAddress, CancellationToken ct = default)
+        => Safe(async () => {
+            var row = await Read(ticket, clientAddress, ct);
+            // Reject only unfinished verification. The store preserves writes already
+            // applying or completed, including outcomes still awaiting confirmation.
+            if (row is not null) await requests.RejectAsync(row.Id, ct);
+            return Result(RecoveryStep.Identity);
+        });
     public Task<AccountRecoveryResult> StartAsync(AccountRecoveryIdentity input, string clientAddress, CancellationToken ct = default)
         => Safe(async () => {
             if (input is null || string.IsNullOrWhiteSpace(input.FirstName) || input.FirstName.Length > 100 ||

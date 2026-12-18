@@ -189,14 +189,26 @@ public sealed class AccountRecoveryPageTests
         Assert.Equal("DENY", page.Response.Headers["X-Frame-Options"].ToString());
         Assert.Contains("form-action 'self'", page.Response.Headers["Content-Security-Policy"].ToString());
     }
+    [Fact] public async Task Fresh_entry_revokes_the_previous_ticket_and_clears_the_browser_cookie_without_resuming_it()
+    {
+        var fake=new FakeWorkflow {Next=new(){Step=RecoveryStep.Password,Ticket=OpaqueTicket}};
+        var page=Page(fake,true);page.Input=Identity();
+        Assert.IsType<PageResult>(await page.OnGetStartAsync());
+        Assert.Equal(1,fake.Restarts);Assert.Equal(0,fake.Resumes);Assert.Equal(0,fake.Starts);
+        Assert.Equal(OpaqueTicket,fake.SeenTicket);Assert.Equal("203.0.113.8",fake.SeenAddress);
+        Assert.Equal(RecoveryStep.Identity,page.Step);AssertCleared(page);
+        Assert.Contains("expires=",page.Response.Headers.SetCookie.ToString(),StringComparison.OrdinalIgnoreCase);
+    }
     private sealed class FakeWorkflow : IAccountRecoveryWorkflow
     {
         public bool IsAvailable { get; set; } = true;
         public AccountRecoveryResult Next { get; set; } = new() { Step = RecoveryStep.Identity };
-        public int Starts, Resumes, Resets; public bool ThrowReset;
+        public int Starts, Resumes, Resets, Restarts; public bool ThrowReset;
         public AccountRecoveryIdentity? SeenIdentity; public string? SeenAddress, SeenTicket;
         public Task<AccountRecoveryResult> ResumeAsync(string? ticket, string clientAddress, CancellationToken ct = default)
         { Resumes++; SeenAddress = clientAddress; SeenTicket = ticket; return Task.FromResult(Next); }
+        public Task<AccountRecoveryResult> RestartAsync(string? ticket, string clientAddress, CancellationToken ct = default)
+        { Restarts++; SeenAddress = clientAddress; SeenTicket = ticket; return Task.FromResult(new AccountRecoveryResult { Step = RecoveryStep.Identity }); }
         public Task<AccountRecoveryResult> StartAsync(AccountRecoveryIdentity identity, string clientAddress, CancellationToken ct = default)
         { Starts++; SeenIdentity = identity; SeenAddress = clientAddress; return Task.FromResult(Next); }
         public Task<AccountRecoveryResult> AnswerAsync(string? ticket, string answer, string clientAddress, CancellationToken ct = default) => Task.FromResult(Next);
@@ -300,6 +312,16 @@ public sealed class AccountRecoveryRenderedPageTests : CampusFlowWebTestBase
         if(Environment.GetEnvironmentVariable("CF028_UI_HTML_DIR") is {Length:>0} dir)
         {Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,step.ToString().ToLowerInvariant()+".html"),html);File.WriteAllText(Path.Combine(dir,step.ToString().ToLowerInvariant()+".headers.json"),System.Text.Json.JsonSerializer.Serialize(new Dictionary<string,string>{{"Content-Security-Policy",response.Headers.GetValues("Content-Security-Policy").Single()}}));}
     }
+    [Fact] public async Task Fresh_activation_entry_discards_the_cookie_and_renders_identity_even_when_a_previous_password_step_exists()
+    {
+        Client.BaseAddress=new Uri("https://localhost");Client.DefaultRequestHeaders.Add("X-CF028-Test-Step","Password");
+        Client.DefaultRequestHeaders.Add("Cookie",PasswordResetModel.RecoveryCookieName+"="+CookieTicket);
+        var response=await Client.GetAsync("/Account/PasswordReset?handler=Start");
+        Assert.Equal(HttpStatusCode.OK,response.StatusCode);var html=await response.Content.ReadAsStringAsync();
+        var doc=new HtmlDocument();doc.LoadHtml(html);Assert.NotNull(doc.DocumentNode.SelectSingleNode("//input[@name='Input.Ssn']"));
+        Assert.Null(doc.DocumentNode.SelectSingleNode("//input[@name='Input.Password']"));Assert.DoesNotContain(CookieTicket,html);
+        Assert.Contains(response.Headers.GetValues("Set-Cookie"),x=>x.StartsWith(PasswordResetModel.RecoveryCookieName+"=",StringComparison.Ordinal)&&x.Contains("expires=",StringComparison.Ordinal));
+    }
     [Fact] public async Task Valid_csrf_form_post_can_complete_without_echoing_either_password()
     {
         Client.BaseAddress=new Uri("https://localhost");Client.DefaultRequestHeaders.Add("X-CF028-Test-Step","Password");
@@ -315,6 +337,7 @@ public sealed class AccountRecoveryRenderedPageTests : CampusFlowWebTestBase
         public bool IsAvailable=>true;
         private AccountRecoveryResult Result()=>new(){Step=Enum.Parse<RecoveryStep>(contexts.HttpContext!.Request.Headers["X-CF028-Test-Step"].ToString()),Ticket=CookieTicket,Question="Which city were you born in?",Message=Secret,Notice=RecoveryNotice.None,UserPrincipalName="synthetic-student@my.nelson.edu"};
         public Task<AccountRecoveryResult> ResumeAsync(string? ticket,string address,CancellationToken ct=default)=>Task.FromResult(Result());
+        public Task<AccountRecoveryResult> RestartAsync(string? ticket,string address,CancellationToken ct=default)=>Task.FromResult(new AccountRecoveryResult{Step=RecoveryStep.Identity});
         public Task<AccountRecoveryResult> StartAsync(AccountRecoveryIdentity identity,string address,CancellationToken ct=default)=>Task.FromResult(Result());
         public Task<AccountRecoveryResult> AnswerAsync(string? ticket,string answer,string address,CancellationToken ct=default)=>Task.FromResult(Result());
         public Task<AccountRecoveryResult> ResetAsync(string? ticket,string password,string confirmation,string address,CancellationToken ct=default)=>Task.FromResult(new AccountRecoveryResult{Step=RecoveryStep.Complete,Message=Secret});
