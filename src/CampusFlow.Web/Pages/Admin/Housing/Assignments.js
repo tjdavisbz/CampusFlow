@@ -31,6 +31,7 @@
         if (el('apply')) el('apply').disabled = busy || !state || blocked();
         el('clear').disabled = busy || !state || !selected.size || editingBlocked();
         el('rows').querySelectorAll('input,select,button').forEach(x => x.disabled = busy || editingBlocked());
+        el('removal-list')?.querySelectorAll('button').forEach(x => x.disabled = busy || editingBlocked());
         if (el('recovery')) {
             el('recovery').hidden = !(state?.recoveryAvailable ?? state?.applyStatus === 'Needs review');
             el('recovery-failure').textContent = state?.applyFailure || 'The last operation could not be confirmed. Review live Elements data.';
@@ -100,8 +101,33 @@
         el('bulk-apply').disabled = busy || blocked() || !selected.size ||
             (!el('bulk-rate-enabled').checked && !el('bulk-notes-enabled').checked && !el('bulk-single-enabled').checked);
     }
+    function renderRemovals() {
+        const section=el('removals'), list=el('removal-list');
+        if(!section||!list)return;
+        list.replaceChildren();
+        const assigned=new Set((state?.rooms||[]).flatMap(room=>room.occupants.map(person=>person.studentUid)));
+        const removed=(state?.baselineRooms||[]).flatMap(room=>room.occupants
+            .filter(person=>!assigned.has(person.studentUid)).map(person=>({room,person})));
+        section.hidden=!removed.length;
+        removed.forEach(({room,person})=>{
+            const item=document.createElement('li');
+            const text=document.createElement('span');text.textContent=`${person.name} — ${room.building} / ${room.name}`;item.append(text);
+            if(el('apply')) {
+                const send=document.createElement('button');send.type='button';send.className='btn btn-sm btn-outline-primary';
+                send.textContent='Send removal to Elements';send.setAttribute('aria-label','Send removal for '+person.name+' to Elements');
+                send.onclick=()=>run(()=>sendStudent({studentUid:person.studentUid,roomId:null,removeAssignment:true}));item.append(send);
+            }
+            const undo=document.createElement('button');undo.type='button';undo.className='btn btn-sm btn-outline-secondary';undo.textContent='Undo removal';
+            undo.setAttribute('aria-label','Undo removal for '+person.name);
+            undo.onclick=()=>{
+                const target=state.rooms.find(x=>x.id===room.id);
+                if(!target||target.occupants.length>=target.capacity){message('The original room has no available bed. Assign this student to an available room instead.',true);return;}
+                target.occupants.push({...person});removedOccupants.delete(person.studentUid);changed();render();
+            };item.append(undo);list.append(item);
+        });
+    }
     function render() {
-        const rows = el('rows'); rows.replaceChildren(); summary();
+        const rows = el('rows'); rows.replaceChildren(); summary();renderRemovals();
         const dorm = el('dorm'), previous = dorm.value;
         const buildings = [...new Set((state?.rooms || []).map(room => room.building))].sort((a,b) => a.localeCompare(b));
         dorm.replaceChildren(new Option('All Dorms',''));
@@ -249,9 +275,12 @@
     }
     async function sendStudent(target) {
         const input={periodId:state.periodId,revision:state.revision,studentUid:target.studentUid,roomId:target.roomId,
-            rate:target.rate,intentionalSingle:!!target.intentionalSingle,notes:target.notes||'',confirmed:false};
+            rate:target.rate,intentionalSingle:!!target.intentionalSingle,notes:target.notes||'',removeAssignment:!!target.removeAssignment,confirmed:false};
         const preview=await request('StudentPreview',input);
-        if(!confirm(`Send only ${preview.studentName} to ${preview.room} in ${root.dataset.environment} Elements?\n\nCalculated housing charges: ${money(preview.charges)}.\n\nOnly this student's assignment and housing charges will be sent. Other saved or unsaved changes will stay here.`))return;
+        const confirmation=input.removeAssignment
+            ? `Remove only ${preview.studentName} from housing in ${root.dataset.environment} Elements?\n\nThis also removes this student's unposted housing charges from the CampusFlow housing batch. Other students and pending draft changes are retained.`
+            : `Send only ${preview.studentName} to ${preview.room} in ${root.dataset.environment} Elements?\n\nCalculated housing charges: ${money(preview.charges)}.\n\nOnly this student's assignment and housing charges will be sent. Other saved or unsaved changes will stay here.`;
+        if(!confirm(confirmation))return;
         const localRooms=state.rooms;
         const ticket=await request('Apply',{...input,confirmed:true,singleReviewVersion:preview.reviewVersion});
         state={...ticket.state,rooms:localRooms};render();
@@ -264,10 +293,9 @@
             if(saved.studentSends?.some(x=>x.studentUid===state.singleSendStudentUid&&x.status==='Completed')) {
                 const id=state.singleSendStudentUid;
                 const room=saved.rooms.find(r=>r.occupants.some(o=>o.studentUid===id));
-                if(room) {
-                    localRooms.forEach(r=>r.occupants=r.occupants.filter(o=>o.studentUid!==id));
-                    localRooms.find(r=>r.id===room.id)?.occupants.push(room.occupants.find(o=>o.studentUid===id));
-                }
+                localRooms.forEach(r=>r.occupants=r.occupants.filter(o=>o.studentUid!==id));
+                if(room)localRooms.find(r=>r.id===room.id)?.occupants.push(room.occupants.find(o=>o.studentUid===id));
+                removedOccupants.delete(id);
             }
             state={...saved,rooms:localRooms};dirty=JSON.stringify(localRooms)!==JSON.stringify(saved.rooms);
         } else {state=saved;dirty=false;}

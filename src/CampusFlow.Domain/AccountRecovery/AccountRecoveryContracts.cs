@@ -40,6 +40,7 @@ public interface IAccountRecoveryWorkflow
 {
     bool IsAvailable { get; }
     Task<AccountRecoveryResult> ResumeAsync(string? ticket, string clientAddress, CancellationToken ct = default);
+    Task<AccountRecoveryResult> RestartAsync(string? ticket, string clientAddress, CancellationToken ct = default);
     Task<AccountRecoveryResult> StartAsync(AccountRecoveryIdentity identity, string clientAddress, CancellationToken ct = default);
     Task<AccountRecoveryResult> AnswerAsync(string? ticket, string answer, string clientAddress, CancellationToken ct = default);
     Task<AccountRecoveryResult> ResetAsync(string? ticket, string password, string confirmation, string clientAddress, CancellationToken ct = default);

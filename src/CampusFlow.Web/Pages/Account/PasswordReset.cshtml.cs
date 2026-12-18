@@ -37,6 +37,9 @@ public sealed class PasswordResetModel(IAccountRecoveryWorkflow workflow, IConfi
     public Task<IActionResult> OnGetAsync() => ExecuteAsync(() =>
         workflow.ResumeAsync(Ticket(), ClientAddress(), HttpContext.RequestAborted));
 
+    public Task<IActionResult> OnGetStartAsync() => ExecuteAsync(() =>
+        workflow.RestartAsync(Ticket(), ClientAddress(), HttpContext.RequestAborted));
+
     public async Task<IActionResult> OnPostIdentityAsync()
     {
         if (!Prepare()) return DeniedOrUnavailable();

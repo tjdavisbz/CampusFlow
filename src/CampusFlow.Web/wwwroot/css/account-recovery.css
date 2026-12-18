@@ -8,3 +8,8 @@
 .recovery-ssn-field > span { display: none; pointer-events: none; position: absolute; inset: 0; align-items: center; padding: 0 13px; font: inherit; font-family: ui-monospace, monospace; color: #172033; white-space: pre; overflow: hidden; }
 .recovery-ssn-field.is-masked input { color: transparent; -webkit-text-fill-color: transparent; caret-color: #172033; }
 .recovery-ssn-field.is-masked > span { display: flex; }
+
+.recovery-password-entry{display:flex;align-items:stretch;gap:10px;margin-bottom:20px}
+.recovery-password-entry input{flex:1;min-width:0;margin-bottom:0}
+.recovery-password-entry button{flex-shrink:0;width:auto;min-height:48px;padding:10px 16px;background:#f5f1fa;color:var(--recovery-purple);border:1px solid var(--recovery-line)}
+.recovery-password-entry button[hidden]{display:none}

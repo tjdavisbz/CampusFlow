@@ -23,10 +23,11 @@ public class ElementsHousingReader(IConfiguration configuration, IElementsMigrat
     {
         await using var connection = Connection();
         await connection.OpenAsync(cancellationToken);
-        await using var command = new SqlCommand("""
-            SELECT s.AttendanceType, COALESCE(NULLIF(LTRIM(RTRIM(ss.Campus)), ''), s.Campus, ''), room.PropertyName, s.Campus
+        await using var command = new SqlCommand($"""
+            SELECT {ElementsTermAttendanceSql.PreferTerm("s.AttendanceType")}, COALESCE(NULLIF(LTRIM(RTRIM(ss.Campus)), ''), s.Campus, ''), room.PropertyName, s.Campus
             FROM dbo.CAMS_Student_View s
             LEFT JOIN dbo.CAMS_StudentStatus_View ss ON ss.StudentUID=s.StudentUID AND ss.TermCalendarID=@TermId
+            {ElementsTermAttendanceSql.Join}
             OUTER APPLY (
                 SELECT TOP (1) p.PropertyName
                 FROM StudentLife.HousingPeriodRoomAssignments a

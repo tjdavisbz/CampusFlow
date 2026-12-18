@@ -153,13 +153,13 @@ public class HousingRecoveryJobTests : CampusFlowWebTestBase
         var ticket=await f.Dispatcher.QueueAsync(f.Input);await f.Job.ExecuteAsync(await StoredArgs(ticket.JobId));
         await f.Workspace.Received(1).ResumePartialAssignmentsAsync(Arg.Any<RecoverHousingDraftInput>());await f.Workspace.DidNotReceiveWithAnyArgs().ResumeCommuterAssignmentsAsync(default!);Assert.Equal("Completed",HousingRecoveryDispatch.Read(await Draft(f))!.Status);
     }
-    [Theory][InlineData(false)][InlineData(true)]
-    public async Task Individual_send_survives_the_request_and_preserves_the_failed_bulk_plan_without_replay(bool fail)
+    [Theory][InlineData(false,false)][InlineData(true,false)][InlineData(false,true)][InlineData(true,true)]
+    public async Task Individual_send_survives_the_request_and_preserves_the_failed_bulk_plan_without_replay(bool fail,bool removal)
     {
         var f=await Setup(apply:true,single:true,fail:fail);using var tenant=GetRequiredService<ICurrentTenant>().Change(f.Tenant,"nelson");using var actor=GetRequiredService<ICurrentPrincipalAccessor>().Change(f.Principal);
-        var input=new ApplyHousingDraftInput{PeriodId=2,Revision=f.Input.Revision,Confirmed=true,StudentUid=10,RoomId=2,Rate="Standard",Notes="Only this student",SingleReviewVersion="reviewed"};
+        var input=new ApplyHousingDraftInput{PeriodId=2,Revision=f.Input.Revision,Confirmed=true,StudentUid=10,RoomId=removal?null:2,RemoveAssignment=removal,Rate="Standard",Notes="Only this student",SingleReviewVersion="reviewed"};
         var ticket=await f.Dispatcher.QueueApplyAsync(input);Assert.Equal("single",ticket.Mode);
-        var args=await StoredArgs(ticket.JobId);Assert.Equal(10,args.ApplyInput!.StudentUid);Assert.Equal("Only this student",args.ApplyInput.Notes);
+        var args=await StoredArgs(ticket.JobId);Assert.Equal(10,args.ApplyInput!.StudentUid);Assert.Equal("Only this student",args.ApplyInput.Notes);Assert.Equal(removal,args.ApplyInput.RemoveAssignment);Assert.Equal(removal?(int?)null:2,args.ApplyInput.RoomId);
         await Assert.ThrowsAsync<UserFriendlyException>(()=>f.Dispatcher.QueueApplyAsync(input));
         await f.Job.ExecuteAsync(args);await f.Job.ExecuteAsync(await StoredArgs(ticket.JobId));
         var row=await Draft(f);Assert.Equal(f.Plan,row.RoomsJson);Assert.Equal("Needs review",HousingApplyProgress.Read(row)!.Status);

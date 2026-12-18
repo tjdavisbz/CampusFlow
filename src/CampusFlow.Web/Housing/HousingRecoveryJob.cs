@@ -57,7 +57,7 @@ public sealed class HousingRecoveryDispatcher(IBackgroundJobManager jobs,IReposi
             if(input.StudentUid is null)HousingApplyProgress.EnsureEditable(draft,clock.Now);
             else
             {
-                if(input.StudentUid<=0||input.RoomId is not >0||string.IsNullOrWhiteSpace(input.SingleReviewVersion))
+                if(input.StudentUid<=0||(input.RemoveAssignment ? input.RoomId.HasValue : input.RoomId is not >0)||string.IsNullOrWhiteSpace(input.SingleReviewVersion))
                     throw new UserFriendlyException("Review this student's room and housing charges before sending.");
                 if(HousingApplyProgress.Read(draft)?.Status=="Running")
                     throw new UserFriendlyException("Wait for the running housing work to stop before sending an individual assignment.");

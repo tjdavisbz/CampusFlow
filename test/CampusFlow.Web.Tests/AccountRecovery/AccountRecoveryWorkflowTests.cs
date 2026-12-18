@@ -135,6 +135,34 @@ public sealed class AccountRecoveryWorkflowTests
         Assert.Equal(step, result.Step); Assert.Equal(notice, result.Notice);
         await f.Directory.DidNotReceive().ResetAsync(Arg.Any<RecoveryDirectoryAccount>(),Arg.Any<string>(),Arg.Any<CancellationToken>());
     }
+    [Theory][InlineData(false)][InlineData(true)]
+    public async Task Starting_over_consumes_the_old_verification_without_resetting_a_password(bool verified)
+    {
+        var f=new Fixture();var ticket=verified?await f.Verified():(await f.Flow.StartAsync(Identity(),"192.0.2.1")).Ticket!;
+        var result=await f.Flow.RestartAsync(ticket,"192.0.2.1");
+        Assert.Equal(RecoveryStep.Identity,result.Step);Assert.Null(result.Ticket);
+        Assert.Equal("Blocked",f.Store.Rows.Values.Single().State);
+        Assert.NotEqual(RecoveryStep.Password,(await f.Flow.ResumeAsync(ticket,"192.0.2.1")).Step);
+        await f.Flow.ResetAsync(ticket,"Synthetic-password-42!","Synthetic-password-42!","192.0.2.1");
+        await f.Directory.DidNotReceive().ResetAsync(Arg.Any<RecoveryDirectoryAccount>(),Arg.Any<string>(),Arg.Any<CancellationToken>());
+    }
+    [Theory][InlineData("Applying")][InlineData("Unknown")][InlineData("Complete")]
+    public async Task Starting_over_preserves_an_already_claimed_password_operations_history(string state)
+    {
+        var f=new Fixture();var ticket=await f.Verified();var row=f.Store.Rows.Values.Single();
+        Assert.True(row.ClaimReset(f.Time.Utc.UtcDateTime));
+        if(state=="Unknown")row.Finish(RecoveryPasswordWriteResult.Unknown);
+        if(state=="Complete")row.Finish(RecoveryPasswordWriteResult.Accepted);
+        Assert.Equal(RecoveryStep.Identity,(await f.Flow.RestartAsync(ticket,"192.0.2.1")).Step);
+        Assert.Equal(state,row.State);
+        await f.Directory.DidNotReceive().ResetAsync(Arg.Any<RecoveryDirectoryAccount>(),Arg.Any<string>(),Arg.Any<CancellationToken>());
+    }
+    [Fact] public async Task Starting_over_cannot_revoke_a_ticket_bound_to_a_different_client()
+    {
+        var f=new Fixture();var ticket=await f.Verified();
+        Assert.Equal(RecoveryStep.Identity,(await f.Flow.RestartAsync(ticket,"192.0.2.2")).Step);
+        Assert.Equal("Verified",f.Store.Rows.Values.Single().State);
+    }
     private sealed class Clock:TimeProvider {public DateTimeOffset Utc=new(2026,11,10,12,0,0,TimeSpan.Zero);public override DateTimeOffset GetUtcNow()=>Utc;}
     private sealed class MemoryStore:IAccountRecoveryRequestStore
     {

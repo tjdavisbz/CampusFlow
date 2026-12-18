@@ -26,7 +26,7 @@ public partial class HousingApplyTests
         new HousingApplyProgress{Status="Needs review",RunId=Guid.NewGuid(),BeforeJson=_draft.BaselineJson,DesiredJson=_draft.RoomsJson,FinishedAt=DateTime.UtcNow}.Save(_draft);
         var input=SingleInput();input.SingleReviewVersion=(await _service.PreviewStudentAsync(input)).ReviewVersion;
         using(SingleDispatch())await _service.ApplyAssignmentsAsync(input);
-        Assert.Equal(new[]{10},_writer.ClearedStudents);Assert.Equal(("Bridges Hall","101"),_writer.Assigned[10]);Assert.False(_writer.Assigned.ContainsKey(20));
+        Assert.Empty(_writer.ClearedStudents);Assert.Equal(("Bridges Hall","101"),_writer.Assigned[10]);Assert.False(_writer.Assigned.ContainsKey(20));
         await _billing.Received(1).ReconcileAsync(10,268,Arg.Is<System.Collections.Generic.IReadOnlyList<HousingChargeLine>>(x=>x.Sum(y=>y.Amount)==4625),Arg.Any<System.Collections.Generic.IReadOnlyCollection<int>>(),Arg.Any<CancellationToken>());
         var desired=JsonSerializer.Deserialize<System.Collections.Generic.List<HousingWorkspaceRoom>>(_draft.RoomsJson)!;
         Assert.Equal("Keep me",desired[2].Occupants.Single().Notes);Assert.Single(JsonSerializer.Deserialize<System.Collections.Generic.List<HousingWorkspaceRoom>>(_draft.BaselineJson)!.SelectMany(x=>x.Occupants));
@@ -57,6 +57,37 @@ public partial class HousingApplyTests
         using(SingleDispatch())await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(input));
         Assert.Equal(original,_draft.RoomsJson);Assert.Empty(_billing.ReceivedCalls());var p=HousingApplyProgress.Read(_draft,HousingApplyProgress.SingleKey)!;
         Assert.Equal("Needs review",p.Status);Assert.Equal(10,Assert.Single(p.Failures).StudentUid);Assert.Equal("Test Student",p.StudentName);
+    }
+    [Fact]public async Task Independent_removal_clears_only_that_students_room_and_charges_and_preserves_other_edits()
+    {
+        SingleStudent();_before[0].Occupants.Add(new(){StudentUid=10,Name="Test Student",Rate="Standard"});
+        _draft.Refresh(JsonSerializer.Serialize(_before),DateTime.UtcNow);
+        Desired(rooms=>{rooms[0].Occupants.Clear();rooms[2].Occupants.Add(new(){StudentUid=20,Notes="Keep pending"});});
+        _writer.Assigned[10]=("Bridges Hall","101");_writer.Assigned[20]=("Commuter","000");
+        var input=SingleInput();input.RoomId=null;input.RemoveAssignment=true;
+        input.SingleReviewVersion=(await _service.PreviewStudentAsync(input)).ReviewVersion;
+        using(SingleDispatch())await _service.ApplyAssignmentsAsync(input);
+        Assert.Equal(new[]{10},_writer.ClearedStudents);Assert.False(_writer.Assigned.ContainsKey(10));Assert.Equal(("Commuter","000"),_writer.Assigned[20]);
+        await _billing.Received(1).ReconcileAsync(10,268,Arg.Is<System.Collections.Generic.IReadOnlyList<HousingChargeLine>>(x=>x.Count==0),Arg.Any<System.Collections.Generic.IReadOnlyCollection<int>>(),Arg.Any<CancellationToken>());
+        Assert.DoesNotContain(JsonSerializer.Deserialize<System.Collections.Generic.List<HousingWorkspaceRoom>>(_draft.BaselineJson)!.SelectMany(x=>x.Occupants),x=>x.StudentUid==10);
+        Assert.Equal("Keep pending",JsonSerializer.Deserialize<System.Collections.Generic.List<HousingWorkspaceRoom>>(_draft.RoomsJson)![2].Occupants.Single().Notes);
+    }
+    [Fact]public async Task Repeating_an_already_absent_students_removal_does_not_send_another_room_write()
+    {
+        SingleStudent();var input=SingleInput();input.RoomId=null;input.RemoveAssignment=true;
+        input.SingleReviewVersion=(await _service.PreviewStudentAsync(input)).ReviewVersion;
+        using(SingleDispatch())await _service.ApplyAssignmentsAsync(input);
+        Assert.Empty(_writer.Calls);Assert.Empty(_writer.ClearedStudents);
+        Assert.Equal(100,(await _service.GetProgressAsync(1))!.ProgressPercent);
+        await _billing.Received(1).ReconcileAsync(10,268,Arg.Is<System.Collections.Generic.IReadOnlyList<HousingChargeLine>>(x=>x.Count==0),Arg.Any<System.Collections.Generic.IReadOnlyCollection<int>>(),Arg.Any<CancellationToken>());
+    }
+    [Fact]public async Task A_removal_review_cannot_be_reused_to_assign_a_room()
+    {
+        SingleStudent();var input=SingleInput();input.RoomId=null;input.RemoveAssignment=true;
+        input.SingleReviewVersion=(await _service.PreviewStudentAsync(input)).ReviewVersion;
+        input.RemoveAssignment=false;input.RoomId=1;
+        using(SingleDispatch())await Assert.ThrowsAsync<UserFriendlyException>(()=>_service.ApplyAssignmentsAsync(input));
+        Assert.Empty(_writer.Calls);Assert.Empty(_billing.ReceivedCalls());
     }
     [Fact]public async Task A_failed_student_is_recorded_while_other_students_finish_and_billing_skips_the_failed_room()
     {

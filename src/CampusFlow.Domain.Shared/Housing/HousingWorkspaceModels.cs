@@ -99,6 +99,7 @@ public class ApplyHousingDraftInput
     public bool Confirmed { get; set; }
     public int? StudentUid { get; set; }
     public int? RoomId { get; set; }
+    public bool RemoveAssignment { get; set; }
     public string? Rate { get; set; }
     public bool IntentionalSingle { get; set; }
     public string? Notes { get; set; }
